@@ -185,6 +185,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.storageNetwork) }}
     storage-network: {{ .Values.defaultSettings.storageNetwork | quote }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.dataPlaneIPFamily) }}
+    data-plane-ip-family: {{ .Values.defaultSettings.dataPlaneIPFamily | quote }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.endpointNetworkForRWXVolume) }}
     endpoint-network-for-rwx-volume: {{ .Values.defaultSettings.endpointNetworkForRWXVolume | quote }}
     {{- end }}
