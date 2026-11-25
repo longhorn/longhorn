@@ -424,6 +424,8 @@ defaultSettings:
   backupCompressionMethod: ~
   # -- Maximum number of worker threads that can concurrently run for each backup.
   backupConcurrentLimit: ~
+  # -- Name of the Kubernetes Secret holding the key used to encrypt backup data before it leaves the cluster.
+  backupEncryptionSecret: ~
   # -- Specifies the default backup block size, in MiB, used when creating a new volume. Supported values are 2 or 16.
   defaultBackupBlockSize: ~
   # -- Maximum number of worker threads that can concurrently run for each restore operation.
