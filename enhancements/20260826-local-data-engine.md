@@ -112,13 +112,17 @@ workload.
 - Reject any change to the `path` of an existing `lvm` disk in the node admission webhook. Devices cannot
   be added to or removed from a volume group in the first version.
 - Add the `local-data-engine` setting that enables or disables the local data engine.
-- Add the data-engine-specific `data-engine-provisioning-mode` setting, with the options `thick` and `thin`
-  and the default `{"local":"thick"}`. Only the local data engine is listed for now.
-- Add an immutable `provisioningMode` Volume spec field recording the effective provisioning mode. It is
-  empty for v1 and v2 volumes.
+- Add an immutable `provisioningMode` disk spec field with the options `thick` and `thin`. The node
+  admission webhook defaults it to `thick` for `lvm` disks and to `thin` for the other disk types, where it
+  has no effect today.
+- Add an immutable `provisioningMode` Volume spec field recording the effective provisioning mode. The
+  volume admission webhook defaults it to `thick` for local volumes and to `thin` for v1 and v2 volumes,
+  matching how those engines allocate. Replicas of a local volume are scheduled only onto disks of the
+  same mode; for v1 and v2 volumes the field is informational and nothing schedules or validates on it,
+  so pre-existing volumes with an empty field are unaffected.
 - Add a `provisioningMode` StorageClass parameter.
 - Extend the node environment check to require the `dm_thin_pool` kernel module when the local data engine
-  is enabled in thin mode. No other host prerequisite is added.
+  is enabled and the node has a thin `lvm` disk. No other host prerequisite is added.
 - Extend the instance-manager protobuf data-engine and disk-type enumerations.
 - Extend the existing CRD validation enums and generated clients for the new values.
 - Do not add new Kubernetes resource kinds. Existing Volume, Engine, Replica, Node, VolumeAttachment,
@@ -190,44 +194,48 @@ consumption and write amplification can therefore increase as snapshots accumula
 
 #### Provisioning options
 
-The local data engine operates in one cluster-wide provisioning mode, selected by the local entry of the
-`data-engine-provisioning-mode` setting:
+Every disk declares its provisioning mode in the immutable `provisioningMode` disk spec field:
 
-- **`thick`** (default) fully allocates each LV. It does not support over-provisioning.
+- **`thick`** (the default for `lvm` disks) fully allocates each LV. It does not support over-provisioning.
 - **`thin`** uses thin LVs and zeroes newly allocated pool chunks before exposing them.
 
-Thick is the default because it offers the most predictable performance. The mode can change only when no
-local data engine volumes exist. Each local StorageClass may declare its expected mode through the
-`provisioningMode` parameter. If the parameter is omitted, it defaults to `thick`. Provisioning is
-rejected when the StorageClass mode differs from the cluster-wide mode, preventing an outdated StorageClass
-from silently creating a different kind of volume.
+Thick is the default for `lvm` disks because it offers the most predictable performance. Disks of the other
+disk types default to `thin`, which matches how the other data engines allocate; the field has no effect on
+them today. The node admission webhook fills in the default and rejects any later change, so a disk keeps one
+mode for its whole life. Switching a disk's mode means removing the disk, which requires it to hold no
+replicas, and adding it again.
 
-Each Volume records the effective provisioning mode in the immutable `provisioningMode` spec field. This
-field remains authoritative for expansion, actual-size accounting, snapshot validation. It is empty for v1
-and v2 volumes.
+Each local StorageClass may declare its mode through the `provisioningMode` parameter, defaulting to
+`thick` when omitted. Each Volume records the effective provisioning mode in the immutable
+`provisioningMode` spec field, which the volume admission webhook defaults to `thick` for local volumes
+and to `thin` for v1 and v2 volumes, matching how those engines allocate. For a local volume the field is
+authoritative for expansion, actual-size accounting, and snapshot validation, and its replicas are
+scheduled only onto `lvm` disks of the same mode. For v1 and v2 volumes it is informational: nothing
+schedules or validates on it, so pre-existing volumes whose field is still empty keep scheduling onto any
+disk. Thick and thin local volumes can therefore coexist in one cluster, each on its own disks, while one
+VG only ever holds LVs of one mode.
 
-In thin mode, creating the first volume in a VG creates a thin pool named `longhorn-thin-pool`. The
-pool reserves 5 GiB of the VG for metadata, metadata repair, and future metadata expansion, and uses the
-remaining capacity for pool data. Deleting the last thin LV in the VG also deletes the thin pool, so no empty
-thin pool remains in any VG.
+Creating a thin disk creates a thin pool named `longhorn-thin-pool` in its VG. The pool reserves 5 GiB of
+the VG for metadata, metadata repair, and future metadata expansion, and uses the remaining capacity for
+pool data. Deleting the disk deletes the thin pool with it, so the pool's lifecycle is the disk's and the
+instance manager never creates or removes pools while provisioning replicas.
 
-If the managed thin pool exists, disk status reports its data capacity and usage as well as metadata
-fullness. Otherwise, disk status reports VG capacity and free extents. Thin mode respects Longhorn's global
-storage over-provisioning setting. Thick mode limits effective over-provisioning to 100%, regardless of a
-higher global value.
+On a thin disk, disk status reports the pool's data capacity and usage as well as metadata fullness. On a
+thick disk, disk status reports VG capacity and free extents. Thin disks respect Longhorn's global storage
+over-provisioning setting. Thick disks limit effective over-provisioning to 100%, regardless of a higher
+global value.
 
 For thick LVs, actual size equals the provisioned size. For thin LVs without snapshots, actual size is the
 physically allocated data. Thin volumes with snapshots require snapshot-aware accounting so that chunks
 shared by the head and snapshots are not counted more than once.
 
-Supporting both modes on the same disk at once was considered and deliberately rejected, because every way of
+Supporting both modes inside one disk at once was considered and deliberately rejected, because every way of
 sharing one VG between thick LVs and a thin pool complicates capacity accounting. A fixed split, such as
 50/50, wastes whichever side is idle. Growing the thin pool as thin volumes are scheduled is workable, but
 LVM cannot shrink a thin pool once it has been extended, so capacity freed by a deleted thin volume stays
 locked in the pool, and replica scheduling and over-provisioning accounting then have to reason about
-capacity that is neither in use nor available. A dedicated disk type per mode would avoid the shared-capacity
-problem, but it adds another disk concept for administrators to manage. One cluster-wide mode keeps capacity
-accounting unambiguous. This can be revisited if there is demand for mixing the two.
+capacity that is neither in use nor available. One mode per disk keeps capacity accounting unambiguous,
+while the per-disk field still lets one cluster offer both modes side by side.
 
 ### Disks Are Volume Groups
 
@@ -257,7 +265,8 @@ anything else, such as a list mixing devices and names → rejected
 ```
 
 Creating a VG from several devices is all or nothing: on a partial failure the instance manager removes the
-PV signatures and devices-file entries it added, so a retry starts from empty devices.
+PV signatures and devices-file entries it added, so a retry starts from empty devices. Registering a thin
+disk ends by creating the managed thin pool in the VG; a thick disk's VG never carries one.
 
 The block-device form builds a VG from empty disks without manual LVM work. Any other layout is built by the
 administrator and registered by name. Once registered, the two forms are indistinguishable to Longhorn.
@@ -268,7 +277,8 @@ Every VG Longhorn creates or adopts carries a Longhorn VG tag. Registration is i
 whose PVs already form one tagged VG, or the name of a tagged VG, returns the existing disk and reactivates
 its LVs that carry an engine tag. This is how a disk that still holds volumes is re-registered after
 `/var/lib/longhorn` and the Node resource are lost, as v1 and v2 do from the disk config file and the
-lvstore.
+lvstore. Re-registration keeps the disk's mode: registering a VG that holds the managed thin pool as a
+thick disk, or one without it that holds LVs as a thin disk, is rejected.
 
 #### Identity and duplicates
 
@@ -280,8 +290,8 @@ UUID, and the node controller's existing duplicate disk ID handling marks the se
 
 Disk status reports the VG's size and free extents, or the managed thin pool's capacity and usage when the
 pool exists. Longhorn never extends or reduces a VG in the first version. If the administrator grows an
-adopted VG with `vgextend`, Longhorn picks up the new free capacity on its next status refresh and, in thin
-mode, extends the managed thin pool into it. Health data is collected from the VG's physical volumes.
+adopted VG with `vgextend`, Longhorn picks up the new free capacity on its next status refresh and, on a
+thin disk, extends the managed thin pool into it. Health data is collected from the VG's physical volumes.
 
 #### Editing and removal
 
@@ -289,8 +299,9 @@ The `path` of an `lvm` disk is immutable; the node admission webhook rejects any
 added to or removed from a VG in the first version. To change the member set, remove the disk and register
 it again. Editing the device set of an empty VG and online extension may be added later.
 
-A disk can be removed only while its VG contains no LVs. Removal deletes the VG and the PV signatures of all
-its devices, whether Longhorn created the VG or adopted it, and drops its devices-file entries.
+A disk can be removed only while its VG contains no LVs other than the managed thin pool. Removal deletes
+the pool when one exists, then the VG and the PV signatures of all its devices, whether Longhorn created the
+VG or adopted it, and drops its devices-file entries.
 
 ### LVM command execution
 
