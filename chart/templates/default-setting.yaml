@@ -119,6 +119,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.nodeDrainPolicy) }}
     node-drain-policy: {{ .Values.defaultSettings.nodeDrainPolicy | quote }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.skipStrictLocalVolumeEvictionOnNodeDrain) }}
+    skip-strict-local-volume-eviction-on-node-drain: {{ .Values.defaultSettings.skipStrictLocalVolumeEvictionOnNodeDrain }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.detachManuallyAttachedVolumesWhenCordoned) }}
     detach-manually-attached-volumes-when-cordoned: {{ .Values.defaultSettings.detachManuallyAttachedVolumesWhenCordoned }}
     {{- end }}
