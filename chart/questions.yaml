@@ -551,6 +551,13 @@ questions:
           - allow-if-replica-is-stopped
           - always-allow
         default: block-if-contains-last-replica
+      - variable: defaultSettings.skipStrictLocalVolumeEvictionOnNodeDrain
+        label: Skip Strict-Local Volume Eviction on Node Drain
+        description: >-
+          Setting that skips eviction of strict-local volume replicas on a draining node. Only takes effect when the Node Drain Policy is "block-for-eviction", "block-for-eviction-if-contains-last-replica" or "block-if-contains-last-replica". When enabled, the drain is allowed once every volume on the node is detached and the strict-local replicas are stopped. WARNING: The drained node holds the only copy of the data of these volumes. Removing the node after the drain results in data loss.
+        group: Longhorn Default Settings
+        type: boolean
+        default: 'false'
       - variable: defaultSettings.detachManuallyAttachedVolumesWhenCordoned
         label: Detach Manually Attached Volumes When Cordoned
         description: >-

@@ -350,6 +350,8 @@ defaultSettings:
   nodeDownPodDeletionPolicy: ~
   # -- Policy that defines the action Longhorn takes when a node with the last healthy replica of a volume is drained.
   nodeDrainPolicy: ~
+  # -- Setting that skips eviction of strict-local volume replicas on a draining node. Only takes effect when the Node Drain Policy is "block-for-eviction", "block-for-eviction-if-contains-last-replica" or "block-if-contains-last-replica". When enabled, the drain is allowed once every volume on the node is detached and the strict-local replicas are stopped. WARNING: The drained node holds the only copy of the data of these volumes. Removing the node after the drain results in data loss.
+  skipStrictLocalVolumeEvictionOnNodeDrain: ~
   # -- Setting that allows automatic detaching of manually-attached volumes when a node is cordoned.
   detachManuallyAttachedVolumesWhenCordoned: ~
   # -- Number of seconds that Longhorn waits before reusing existing data on a failed replica instead of creating a new replica of a degraded volume.
