@@ -89,3 +89,17 @@ When .Values.global.timezone is set, this snippet renders a TZ env var.
   value: {{ .Values.global.timezone | quote }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The projected volume that holds the token a Longhorn workload presents to the
+Longhorn REST API. It is mounted in every mode.
+*/}}
+{{- define "longhorn.apiTokenVolume" -}}
+- name: longhorn-api-token
+  projected:
+    sources:
+    - serviceAccountToken:
+        audience: longhorn-manager
+        expirationSeconds: 3600
+        path: token
+{{- end -}}

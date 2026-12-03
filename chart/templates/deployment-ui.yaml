@@ -97,6 +97,10 @@ spec:
           mountPath: /var/config/nginx/
         - name: var-run
           mountPath: /var/run/
+        # The token that the UI proxy presents to the Longhorn REST API.
+        - name: longhorn-api-token
+          mountPath: /var/run/secrets/longhorn.io/api
+          readOnly: true
         ports:
         - containerPort: 8000
           name: http
@@ -130,6 +134,7 @@ spec:
         name: nginx-config
       - emptyDir: {}
         name: var-run
+      {{- include "longhorn.apiTokenVolume" . | nindent 6 }}
       {{- with (coalesce .Values.global.imagePullSecrets .Values.privateRegistry.registrySecret) }}
       imagePullSecrets:
         {{- $imagePullSecrets := list }}
