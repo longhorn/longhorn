@@ -91,6 +91,21 @@ When .Values.global.timezone is set, this snippet renders a TZ env var.
 {{- end -}}
 
 {{/*
+Renders "true" when longhorn-manager authenticates and authorizes the callers
+of its REST API (longhornManager.apiAuthMode is "audit" or "enforced"), and
+nothing in "disabled" mode. Use: if include "longhorn.apiAuthEnabled" .
+Any other value fails the render: longhorn-manager would refuse to start with
+it, while the UI binding would already be rendered.
+*/}}
+{{- define "longhorn.apiAuthEnabled" -}}
+{{- $mode := .Values.longhornManager.apiAuthMode -}}
+{{- if not (has $mode (list "disabled" "audit" "enforced")) }}
+  {{- fail (printf "longhornManager.apiAuthMode must be \"disabled\", \"audit\", or \"enforced\", not %q" (toString $mode)) }}
+{{- end }}
+{{- if ne $mode "disabled" }}true{{ end }}
+{{- end -}}
+
+{{/*
 The projected volume that holds the token a Longhorn workload presents to the
 Longhorn REST API. It is mounted in every mode.
 */}}

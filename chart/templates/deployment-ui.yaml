@@ -54,6 +54,13 @@ spec:
         app: longhorn-ui
     spec:
       serviceAccountName: longhorn-ui-service-account
+      {{- if and (include "longhorn.apiAuthEnabled" .) (not (and .Values.openshift.enabled .Values.openshift.ui.route)) }}
+      # The UI ServiceAccount is granted access to the Longhorn REST API in this
+      # mode. The UI presents the token of the longhorn-api-token volume, so the
+      # token for the Kubernetes API server is left out. The OAuth proxy of
+      # OpenShift needs that token.
+      automountServiceAccountToken: false
+      {{- end }}
       affinity:
       {{- toYaml .Values.longhornUI.affinity | nindent 8 }}
       {{- with .Values.longhornUI.topologySpreadConstraints }}

@@ -48,6 +48,10 @@ spec:
         {{- if .Values.preUpgradeChecker.upgradeVersionCheck}}
         - --upgrade-version-check
         {{- end }}
+        {{- if include "longhorn.apiAuthEnabled" . }}
+        - --api-auth-mode
+        - {{ .Values.longhornManager.apiAuthMode | quote }}
+        {{- end }}
         ports:
         - containerPort: 9500
           name: manager
