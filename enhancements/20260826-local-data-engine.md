@@ -83,12 +83,11 @@ operations, while reads and writes to existing mounts continue uninterrupted.
 ### User Experience In Detail
 
 The administrator enables the local data engine and adds an `lvm` disk to a Longhorn Node resource, giving
-as its path either one or more empty block devices or the name of a volume group they created. The first
-LVM disk on a node starts the local instance-manager pod there. The instance manager contains the required
-`lvm2` tools, so the host does not need to provide them for Longhorn's own operations. For block devices,
-the instance manager initializes each as a physical volume and creates one volume group across them. For a
-volume group name, it verifies that the group holds no logical volumes and takes it over. Either way, the
-disk Longhorn sees from then on is the volume group, and its path cannot be edited afterwards.
+as its path one or more empty block devices. The first LVM disk on a node starts the local instance-manager
+pod there. The instance manager contains the required `lvm2` tools, so the host does not need to provide
+them for Longhorn's own operations. The instance manager initializes each device as a physical volume and
+creates one volume group across them. The disk Longhorn sees from then on is the volume group, and its path
+cannot be edited afterwards.
 
 The host prerequisites are the ones Longhorn already requires. The instance-manager pod is privileged and
 mounts the host root filesystem for every data engine, so it already reaches the host's block devices and
@@ -254,28 +253,23 @@ every path element is a block device
   │     → pvcreate each, vgcreate longhorn-vg-<random> across them, tagged; the disk is that VG
   └─ any element not empty → rejected, naming the device
 
-path is a single element that is not a block device → treated as a VG name
-  ├─ VG exists and contains no LVs
-  │     → tagged and adopted; the disk is that VG
-  ├─ VG exists and contains LVs, including a pre-made thin pool
-  │     → rejected, naming the LVs
-  └─ no such VG → rejected, stating that the path is neither a block device nor a VG
-
-anything else, such as a list mixing devices and names → rejected
+anything else, such as a volume group name or a path mixing devices and names → rejected
 ```
 
 Creating a VG from several devices is all or nothing: on a partial failure the instance manager removes the
 PV signatures and devices-file entries it added, so a retry starts from empty devices. Registering a thin
 disk ends by creating the managed thin pool in the VG; a thick disk's VG never carries one.
 
-The block-device form builds a VG from empty disks without manual LVM work. Any other layout is built by the
-administrator and registered by name. Once registered, the two forms are indistinguishable to Longhorn.
+Longhorn always creates the VG itself and owns it exclusively; registering a volume group the administrator
+prepared is not supported. Storage stacks below the block device still work, since the path accepts any
+block device, such as an mdraid, multipath or dm-crypt device. If control over VG creation options (extent
+size, metadata copies, PV data alignment) is ever needed, a setting or disk spec field passed down to
+`pvcreate` and `vgcreate` can be added later, with Longhorn still owning the VG.
 
 #### Ownership and re-registration
 
-Every VG Longhorn creates or adopts carries a Longhorn VG tag. Registration is idempotent: a device list
-whose PVs already form one tagged VG, or the name of a tagged VG, returns the existing disk and reactivates
-its LVs that carry an engine tag. This is how a disk that still holds volumes is re-registered after
+Every VG Longhorn creates carries a Longhorn VG tag. Registration is idempotent: a device list whose PVs
+already form one tagged VG returns the existing disk and reactivates its LVs that carry an engine tag. This is how a disk that still holds volumes is re-registered after
 `/var/lib/longhorn` and the Node resource are lost, as v1 and v2 do from the disk config file and the
 lvstore. Re-registration keeps the disk's mode: registering a VG that holds the managed thin pool as a
 thick disk, or one without it that holds LVs as a thin disk, is rejected.
@@ -289,9 +283,10 @@ UUID, and the node controller's existing duplicate disk ID handling marks the se
 #### Capacity and health
 
 Disk status reports the VG's size and free extents, or the managed thin pool's capacity and usage when the
-pool exists. Longhorn never extends or reduces a VG in the first version. If the administrator grows an
-adopted VG with `vgextend`, Longhorn picks up the new free capacity on its next status refresh and, on a
-thin disk, extends the managed thin pool into it. Health data is collected from the VG's physical volumes.
+pool exists. Longhorn never extends or reduces a VG in the first version, and modifying the VG on the host
+is unsupported, the same way writing into a v1 disk's directory is: a disk refresh that finds the VG
+spanning devices the path does not list reports the disk as failed, naming the divergence. Health data is
+collected from the VG's physical volumes.
 
 #### Editing and removal
 
@@ -300,8 +295,8 @@ added to or removed from a VG in the first version. To change the member set, re
 it again. Editing the device set of an empty VG and online extension may be added later.
 
 A disk can be removed only while its VG contains no LVs other than the managed thin pool. Removal deletes
-the pool when one exists, then the VG and the PV signatures of all its devices, whether Longhorn created the
-VG or adopted it, and drops its devices-file entries.
+the pool when one exists, then the VG and the PV signatures of all its devices, and drops its devices-file
+entries.
 
 ### LVM command execution
 
@@ -310,8 +305,7 @@ host and mounts it into local instance-manager pods, keeping the managed-device 
 restarts and upgrades. This cleanly isolates Longhorn-managed LVM storage from other LVM configurations on
 the host, prevents Longhorn from modifying unrelated devices, and avoids failures or hangs caused by LVM
 scanning unresponsive devices that do not belong to Longhorn. An empty block device is added to the file
-when it is registered. For an administrator-created VG, `vgimportdevices` adds exactly that VG's physical
-volumes, so only devices backing registered VGs are ever visible to Longhorn's LVM commands.
+when it is registered, so only devices backing registered VGs are ever visible to Longhorn's LVM commands.
 
 LVM normally delegates device-node management to udev and synchronizes through udev cookies, which would
 require the instance-manager pod to share the host IPC namespace. Because host IPC is invasive and may be
