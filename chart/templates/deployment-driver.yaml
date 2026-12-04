@@ -107,11 +107,17 @@ spec:
           {{- if .Values.enableGoCoverDir }}
           - name: GOCOVERDIR
             value: /go-cover-dir/
+          {{- end }}
+          {{- include "longhorn.timezoneEnv" . | nindent 10 }}
           volumeMounts:
+          # The token that the driver deployer presents to the Longhorn REST API.
+          - name: longhorn-api-token
+            mountPath: /var/run/secrets/longhorn.io/api
+            readOnly: true
+          {{- if .Values.enableGoCoverDir }}
           - name: go-cover-dir
             mountPath: /go-cover-dir/
           {{- end }}
-          {{- include "longhorn.timezoneEnv" . | nindent 10 }}
 
       {{- with (coalesce .Values.global.imagePullSecrets .Values.privateRegistry.registrySecret) }}
       imagePullSecrets:
@@ -153,8 +159,9 @@ spec:
       serviceAccountName: longhorn-service-account
       securityContext:
         runAsUser: 0
-      {{- if .Values.enableGoCoverDir }}
       volumes:
+      {{- include "longhorn.apiTokenVolume" . | nindent 6 }}
+      {{- if .Values.enableGoCoverDir }}
       - name: go-cover-dir
         hostPath:
           path: /go-cover-dir/
