@@ -283,6 +283,7 @@ The following settings apply to the longhorn-hook-executor Deployment, which run
 |-----|------|---------|-------------|
 | longhornHookExecutor.affinity | object | `{"podAntiAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"podAffinityTerm":{"labelSelector":{"matchExpressions":[{"key":"app","operator":"In","values":["longhorn-hook-executor"]}]},"topologyKey":"kubernetes.io/hostname"},"weight":1}]}}` | Affinity for hook executor pods. The default spreads replicas across nodes. |
 | longhornHookExecutor.annotations | object | `{}` | Annotations for hook executor pods. |
+| longhornHookExecutor.enabled | bool | `true` | Whether to install the hook executor and its supporting resources. |
 | longhornHookExecutor.nodeSelector | object | `{}` | Node selector for hook executor pods. |
 | longhornHookExecutor.pauseWorkers | int | `5` | Maximum number of SnapshotGroups whose pre-commands run at the same time. The release side is not bounded by this value. |
 | longhornHookExecutor.podDisruptionBudget | object | `{"enabled":false,"maxUnavailable":1}` | Pod Disruption Budget for the hook executor. Effective only when `longhornHookExecutor.replicas` is greater than 1. |
