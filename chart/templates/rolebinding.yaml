@@ -26,6 +26,7 @@ subjects:
   name: longhorn-csi-service-account
   namespace: {{ include "release_namespace" . }}
 ---
+{{- if .Values.longhornHookExecutor.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -39,3 +40,4 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-hook-executor
   namespace: {{ include "release_namespace" . }}
+{{- end }}

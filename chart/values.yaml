@@ -613,6 +613,8 @@ longhornGlobalManager:
     # -- Maximum number or percentage of global manager pods that can be unavailable during a disruption. When set, it takes precedence over `longhornGlobalManager.podDisruptionBudget.minAvailable`.
     maxUnavailable: ""
 longhornHookExecutor:
+  # -- Whether to install the hook executor and its supporting resources.
+  enabled: true
   # -- Replica count for the hook executor. One replica is the active leader; the other is a warm standby. The executor runs VolumeHookPolicy pre and post commands inside application pods.
   replicas: 2
   # -- Maximum number of SnapshotGroups whose pre-commands run at the same time. The release side is not bounded by this value.

@@ -1108,6 +1108,14 @@ questions:
         min: 5
         max: 600
         default: 60
+  - variable: longhornHookExecutor.enabled
+    description: >-
+      Whether to install the hook executor and its supporting resources. Disable this only when application-consistent snapshot hooks are not used.
+    label: Enable Hook Executor
+    group: Longhorn Hook Executor Settings
+    type: boolean
+    default: true
+    subquestions: []
   - variable: persistence.defaultClass
     default: 'true'
     description: Setting that allows you to specify the default Longhorn StorageClass.

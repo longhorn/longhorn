@@ -89,6 +89,7 @@ rules:
   resources: ["clusterrolebindings", "clusterroles"]
   verbs: ["*"]
 ---
+{{- if .Values.longhornHookExecutor.enabled }}
 # A namespace admin binds this role to let the hook executor exec there.
 # Admission checks each of these rules with a SubjectAccessReview before
 # accepting hooks.
@@ -110,6 +111,7 @@ rules:
 - apiGroups: ["longhorn.io"]
   resources: ["volumehookpolicies"]
   verbs: ["get"]
+{{- end }}
 ---
 # Kubernetes adds these rules to the built-in admin and edit ClusterRoles,
 # so users with admin or edit access to a namespace can create and manage
