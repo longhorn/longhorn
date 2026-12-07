@@ -5734,6 +5734,11 @@ spec:
                 x-kubernetes-validations:
                 - message: Encrypted is immutable
                   rule: self == oldSelf
+              endpointNetwork:
+                description: |-
+                  EndpointNetwork is the NAD (<namespace>/<name>) the share manager of this RWX volume serves NFS on.
+                  Empty means the endpoint-network-for-rwx-volume setting applies.
+                type: string
               engineNodeID:
                 description: |-
                   engineNodeID defines the node where the backend engine (target) runs.
@@ -5968,6 +5973,11 @@ spec:
                 description: the node that this volume is currently migrating to
                 type: string
               currentNodeID:
+                type: string
+              endpointNetwork:
+                description: |-
+                  EndpointNetwork is the NAD (<namespace>/<name>) the share manager pod of this RWX volume is on,
+                  or will be on when it starts. Empty means the cluster network.
                 type: string
               expansionRequired:
                 type: boolean
