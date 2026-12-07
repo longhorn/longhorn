@@ -1,4 +1,4 @@
-{{- if  .Values.metrics.serviceMonitor.enabled -}}
+{{- if .Values.metrics.serviceMonitor.enabled -}}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -41,6 +41,7 @@ spec:
       {{- toYaml . | nindent 8 }}
     {{- end }}
 ---
+{{- if .Values.longhornHookExecutor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -82,4 +83,5 @@ spec:
     metricRelabelings:
       {{- toYaml . | nindent 8 }}
     {{- end }}
+{{- end }}
 {{- end }}
