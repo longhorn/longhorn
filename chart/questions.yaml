@@ -961,6 +961,14 @@ questions:
         group: Longhorn Default Settings
         type: boolean
         default: false
+      - variable: defaultSettings.rwxVolumeNumberOfConnections
+        label: RWX Volume Number Of Connections
+        description: >-
+          The number of connections a node opens to the share manager of a RWX volume when it mounts the volume. More connections can improve RWX volume throughput. Set to 0 to use a single connection (the system default). The value applies only to new mounts; a mounted RWX volume keeps its value until it is remounted. It does not apply to a RWX volume whose StorageClass sets the `nfsOptions` parameter: those mount options are used as they are.
+        group: Longhorn Default Settings
+        type: int
+        min: 0
+        default: 4
       - variable: defaultSettings.offlineReplicaRebuilding
         label: Offline Replica Rebuilding
         description: >-

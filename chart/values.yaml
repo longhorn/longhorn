@@ -492,6 +492,8 @@ defaultSettings:
   autoCleanupSnapshotAfterOnDemandBackupCompleted: ~
   # -- Setting that allows Longhorn to detect node failure and immediately migrate affected RWX volumes.
   rwxVolumeFastFailover: ~
+  # -- The number of connections a node opens to the share manager of a RWX volume when it mounts the volume. More connections can improve RWX volume throughput. Set to 0 to use a single connection (the system default). The value applies only to new mounts; a mounted RWX volume keeps its value until it is remounted. It does not apply to a RWX volume whose StorageClass sets the `nfsOptions` parameter: those mount options are used as they are.
+  rwxVolumeNumberOfConnections: ~
   # -- Enables automatic rebuilding of degraded replicas while the volume is detached. This setting only takes effect if the individual volume setting is set to `ignored` or `enabled`.
   offlineReplicaRebuilding: ~
   # -- Controls whether Longhorn monitors and records health information for node disks. When disabled, disk health checks and status updates are skipped.

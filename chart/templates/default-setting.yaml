@@ -290,6 +290,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.rwxVolumeFastFailover) }}
     rwx-volume-fast-failover: {{ .Values.defaultSettings.rwxVolumeFastFailover}}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.rwxVolumeNumberOfConnections) }}
+    rwx-volume-number-of-connections: {{ .Values.defaultSettings.rwxVolumeNumberOfConnections }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.offlineReplicaRebuilding) }}
     offline-replica-rebuilding: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.offlineReplicaRebuilding }}
     {{- end }}
