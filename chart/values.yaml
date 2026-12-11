@@ -629,6 +629,8 @@ longhornDriver:
   #  label-key1: "label-value1"
   #  label-key2: "label-value2"
 longhornUI:
+  # -- Deploy the Longhorn web UI and its access resources.
+  enabled: true
   # -- Replica count for Longhorn UI.
   replicas: 2
   # -- Readiness probe for Longhorn UI. The default HTTP check uses the Longhorn API through the UI proxy.

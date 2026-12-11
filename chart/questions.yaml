@@ -1316,12 +1316,19 @@ questions:
     type: string
     default: default
     subquestions: []
+  - variable: longhornUI.enabled
+    default: 'true'
+    description: Deploy the Longhorn web UI and its access resources.
+    type: boolean
+    group: Services and Load Balancing
+    label: Enable Longhorn UI
   - variable: ingress.enabled
     default: 'false'
     description: Expose app using Layer 7 Load Balancer - ingress
     type: boolean
     group: Services and Load Balancing
     label: Expose app using Layer 7 Load Balancer
+    show_if: longhornUI.enabled=true
     show_subquestion_if: true
     subquestions:
       - variable: ingress.host
@@ -1354,6 +1361,7 @@ questions:
     type: boolean
     group: Services and Load Balancing
     label: Expose app using Gateway API HTTPRoute
+    show_if: longhornUI.enabled=true
     show_subquestion_if: true
     subquestions:
       - variable: httproute.parentRefs
@@ -1405,7 +1413,7 @@ questions:
       - LoadBalancer
       - Rancher-Proxy
     label: Longhorn UI Service
-    show_if: ingress.enabled=false
+    show_if: longhornUI.enabled=true&&ingress.enabled=false
     group: Services and Load Balancing
     show_subquestion_if: NodePort
     subquestions:
@@ -1475,7 +1483,7 @@ questions:
         label: Network Policies for Ingress
         description: >-
           Distribution that determines the policy for allowing access for an ingress. (Options: "k3s", "rke2", "rke1")
-        show_if: networkPolicies.enabled=true&&ingress.enabled=true
+        show_if: longhornUI.enabled=true&&networkPolicies.enabled=true&&ingress.enabled=true
         type: enum
         default: rke2
         options:
