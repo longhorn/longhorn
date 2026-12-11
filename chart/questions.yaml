@@ -772,6 +772,13 @@ questions:
         group: Longhorn Default Settings
         type: string
         default: null
+      - variable: defaultSettings.systemManagedNodeComponentsResourceRequirements
+        label: System Managed Node Components Resource Requirements
+        description: >-
+          Pod resource requirements of the system-managed components that run on a specific node, as a JSON object keyed by component (instance-manager-v1, instance-manager-v2, share-manager, backing-image-manager, backing-image-data-source) with Kubernetes ResourceRequirements as values. An instance-manager block takes precedence over guaranteedInstanceManagerCPU and the deprecated node field instanceManagerCPURequest. Node specific: a nested entry `{value: {...}, nodeGroupOverrides: {<group>: {...}}}` sets overrides per node group (node label node.longhorn.io/setting-group), applied as a JSON merge patch; the share-manager block applies globally only. WARNING: a memory limit on an instance manager is dangerous, because an OOM kill takes down every volume instance on the node.
+        group: Longhorn Default Settings
+        type: string
+        default: null
       - variable: defaultSettings.deletingConfirmationFlag
         label: Deleting Confirmation Flag
         description: Flag that prevents accidental uninstallation of Longhorn.
@@ -1004,6 +1011,13 @@ questions:
         group: Longhorn Default Settings
         type: int
         default: '{"v2":"8192"}'
+      - variable: defaultSettings.dataEngineSPDKStartupOptions
+        label: Data Engine SPDK Startup Options
+        description: >-
+          Applies only to the V2 Data Engine. Options of the SPDK target daemon that can only be set before spdk_tgt starts, as a JSON object keyed by SPDK RPC method (for example iobuf_set_options or bdev_set_options, see https://spdk.io/doc/jsonrpc.html) with the method parameters as values; rendered unchecked into the spdk_tgt --json startup configuration of each V2 Instance Manager pod, so an option SPDK rejects makes the pod restart until the setting is fixed. Supersedes the deprecated dataEngineIobufLargePoolSize and dataEngineIobufSmallPoolSize. Node specific: a nested entry `{value: {...}, nodeGroupOverrides: {<group>: {...}}}` sets overrides per node group (node label node.longhorn.io/setting-group), applied as a JSON merge patch.
+        group: Longhorn Default Settings
+        type: string
+        default: null
       - variable: defaultSettings.replicaRebuildingBandwidthLimit
         label: Replica Rebuilding Bandwidth Limit
         description: >-

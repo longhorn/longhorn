@@ -2850,6 +2850,11 @@ spec:
               evictionRequested:
                 type: boolean
               instanceManagerCPURequest:
+                description: |-
+                  Deprecated: configure the instance manager CPU request through the
+                  system-managed-node-components-resource-requirements setting, with a node group
+                  override for nodes that differ. The field is still honored when that setting has no
+                  instance-manager block for the node.
                 type: integer
               name:
                 type: string
@@ -3645,6 +3650,18 @@ spec:
               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
             type: string
           metadata:
+            type: object
+          nodeGroupOverrides:
+            additionalProperties:
+              type: string
+            description: |-
+              Per-node-group overrides of the value, keyed by the node group name.
+              A Kubernetes Node declares its group with the label node.longhorn.io/setting-group=<name>.
+              Overrides are accepted only for settings whose definition is node specific.
+              - For a non-data-engine-specific setting, the override replaces the value on the nodes of that group.
+              - For a JSON value (a data engine map or a per-component object), the override is applied as a JSON
+                merge patch (RFC 7386): objects merge recursively, so a partial override keeps what it does not name,
+                and null removes a key.
             type: object
           status:
             description: The status of the setting.
