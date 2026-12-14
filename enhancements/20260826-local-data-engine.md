@@ -106,19 +106,18 @@ workload.
 ### API Changes
 
 - Add one data-engine identifier for the local data engine.
-- Add `lvm` as a disk type. Its `path` is either one or more empty block devices separated by `;`, or the
-  name of an existing volume group.
+- Add `lvm` as a disk type. Its `path` is one or more empty block devices separated by `;`.
 - Reject any change to the `path` of an existing `lvm` disk in the node admission webhook. Devices cannot
   be added to or removed from a volume group in the first version.
 - Add the `local-data-engine` setting that enables or disables the local data engine.
 - Add an immutable `provisioningMode` disk spec field with the options `thick` and `thin`. The node
-  admission webhook defaults it to `thick` for `lvm` disks and to `thin` for the other disk types, where it
-  has no effect today.
+  admission webhook defaults it to `thick` for `lvm` disks; for the other disk types the field stays empty
+  and `thick` is rejected, so their stored objects do not change.
 - Add an immutable `provisioningMode` Volume spec field recording the effective provisioning mode. The
-  volume admission webhook defaults it to `thick` for local volumes and to `thin` for v1 and v2 volumes,
-  matching how those engines allocate. Replicas of a local volume are scheduled only onto disks of the
-  same mode; for v1 and v2 volumes the field is informational and nothing schedules or validates on it,
-  so pre-existing volumes with an empty field are unaffected.
+  volume admission webhook defaults it to `thick` for local volumes; for v1 and v2 volumes the field stays
+  empty and nothing schedules or validates on it, so their CRs are untouched and managers that predate the
+  field cannot trip the immutability check during a rolling upgrade. Replicas of a local volume are
+  scheduled only onto disks of the same mode.
 - Add a `provisioningMode` StorageClass parameter.
 - Extend the node environment check to require the `dm_thin_pool` kernel module when the local data engine
   is enabled and the node has a thin `lvm` disk. No other host prerequisite is added.
@@ -198,21 +197,20 @@ Every disk declares its provisioning mode in the immutable `provisioningMode` di
 - **`thick`** (the default for `lvm` disks) fully allocates each LV. It does not support over-provisioning.
 - **`thin`** uses thin LVs and zeroes newly allocated pool chunks before exposing them.
 
-Thick is the default for `lvm` disks because it offers the most predictable performance. Disks of the other
-disk types default to `thin`, which matches how the other data engines allocate; the field has no effect on
-them today. The node admission webhook fills in the default and rejects any later change, so a disk keeps one
-mode for its whole life. Switching a disk's mode means removing the disk, which requires it to hold no
-replicas, and adding it again.
+Thick is the default for `lvm` disks because it offers the most predictable performance. On the other disk
+types the field stays empty and `thick` is rejected, so their stored objects do not change and v1 and v2
+behavior is untouched. The node admission webhook fills in the `lvm` default and rejects any later change,
+so a disk keeps one mode for its whole life. Switching a disk's mode means removing the disk, which
+requires it to hold no replicas, and adding it again.
 
-Each StorageClass may declare its mode through the `provisioningMode` parameter; when omitted, it
-defaults to `thick` for local StorageClasses and to `thin` for the others. Each Volume records the
+Each local StorageClass may declare its mode through the `provisioningMode` parameter, which defaults to
+`thick` when omitted; for the other engines the parameter is not read. Each local Volume records the
 effective provisioning mode in the immutable `provisioningMode` spec field, which the volume admission
-webhook defaults to `thick` for local volumes and to `thin` for v1 and v2 volumes, matching how those
-engines allocate. For a local volume the field is authoritative for expansion, actual-size accounting,
-and snapshot validation, and its replicas are scheduled only onto `lvm` disks of the same mode. For v1
-and v2 volumes it is informational: nothing schedules or validates on it, so pre-existing volumes whose
-field is still empty keep scheduling onto any disk. Thick and thin local volumes can therefore coexist
-in one cluster, each on its own disks, while one VG only ever holds LVs of one mode.
+webhook defaults to `thick`. For a local volume the field is authoritative for expansion, actual-size
+accounting, and snapshot validation, and its replicas are scheduled only onto `lvm` disks of the same
+mode. For v1 and v2 volumes the field stays empty: nothing schedules or validates on it, their CRs are
+byte-identical to pre-existing ones, and they keep scheduling onto any disk. Thick and thin local volumes
+can therefore coexist in one cluster, each on its own disks, while one VG only ever holds LVs of one mode.
 
 Creating a thin disk creates a thin pool named `longhorn-thin-pool` in its VG. The pool reserves 5 GiB of
 the VG for metadata, metadata repair, and future metadata expansion, and uses the remaining capacity for
@@ -243,13 +241,13 @@ capacity, and identifies the disk by the VG UUID. It does not manage or depend o
 How many PVs the VG has and what they sit on are the administrator's decisions. There is no storage layout
 setting.
 
-The `path` of an `lvm` disk is either one or more block devices separated by `;`, such as `/dev/sda` or
-`/dev/sda;/dev/sdb`, or the name of an existing VG, given as `<vg>` or `/dev/<vg>`. The instance manager
-detects which on registration:
+The `path` of an `lvm` disk is one or more block devices separated by `;`, such as `/dev/sda` or
+`/dev/sda;/dev/sdb`. The instance manager verifies the elements on registration:
 
 ```text
 every path element is a block device
-  ├─ all empty: no filesystem, partition table, or LVM signature
+  ├─ all empty: no signature, which covers filesystems, partition tables,
+  │  LVM labels, and the SPDK blobstore of a v2 disk
   │     → pvcreate each, vgcreate longhorn-vg-<random> across them, tagged; the disk is that VG
   └─ any element not empty → rejected, naming the device
 
@@ -276,9 +274,22 @@ thick disk, or one without it that holds LVs as a thin disk, is rejected.
 
 #### Identity and duplicates
 
-The disk UUID is the VG UUID; the path is used only at registration. The node admission webhook rejects a
-device listed in two disk entries on a node. Any other way of registering one VG twice yields the same disk
-UUID, and the node controller's existing duplicate disk ID handling marks the second entry not ready.
+The disk UUID is the VG UUID; the path is used only at registration. A device must belong to exactly one
+disk of the node, whatever that disk's type: an `lvm` disk taking over the device of a v2 block disk would
+overwrite its SPDK blobstore in place. Three layers enforce this, because no single one sees everything:
+
+- The node admission webhook rejects a device listed by two disk entries of a node, including a device that
+  is the path of a block disk. Running in a pod without the node's `/dev`, it compares path strings only, so
+  an alias such as a `/dev/disk/by-id` link passes it.
+- Before a disk is created, the node's disk monitor resolves every path element to its device numbers on
+  the host and refuses a device that another disk of the node already claims, whichever path spelling
+  either of them uses.
+- The instance manager independently refuses to `pvcreate` a device that is not empty. Emptiness covers the
+  SPDK blobstore of a v2 disk, which carries no signature `blkid` or `wipefs` recognizes, so a live v2 disk
+  does not look empty.
+
+Any other way of registering one VG twice yields the same disk UUID, and the node controller's existing
+duplicate disk ID handling marks the second entry not ready.
 
 #### Capacity and health
 
