@@ -41,7 +41,7 @@ annotations:
     - name: backing-image-manager
       image: longhornio/backing-image-manager:v1.13.1-rc4
     - name: support-bundle-kit
-      image: longhornio/support-bundle-kit:v1.1.3
+      image: longhornio/support-bundle-kit:v1.1.5
     - name: csi-attacher
       image: longhornio/csi-attacher:v4.13.1-20261210
     - name: csi-provisioner
