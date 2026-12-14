@@ -2,46 +2,46 @@
 
 ## Summary
 
-This enhancement combines issue 13050 (data-engine IP-family rollout) with the
-reusable Backing Image work in issue 13864. The implementation has one immutable
-owner of data-engine family: the Instance Manager daemon process. The
-`--ip-family` argument is selected when that process starts and applies to every
-V1 and V2 data-engine object in the process. It is not selected independently by
-an Engine, EngineFrontend, Replica, or Backup create request.
+This enhancement adds the Danger Zone setting `preferred-data-engine-ip-family`
+for issue 13050. Its values are `default`, `ipv4`, and `ipv6`. On a dual-stack
+cluster, an operator can use it to select one IP family for data-engine
+traffic and for Backing Image (BI) transfers. The value `default` keeps the
+address selection of the current release. With an explicit family, a new
+address selection uses only usable addresses of that family. If there is no
+such address, the selection fails. "Address selection" lists the exceptions.
 
-The `preferred-data-engine-ip-family` Danger Zone setting controls the desired
-startup argument for Instance Manager Pods. Its values are `default`, `ipv4`,
-and `ipv6`; `default` preserves the existing unspecified-family behavior. The
-setting is applied only while all volumes are detached. A running Instance
-Manager is not mutated in place: a pod whose argument differs is marked
-unsynchronized and must be recreated through the normal pod lifecycle.
+The Longhorn manager applies a new value only when all volumes are detached.
+It does not change a running process. It gives the family to each component
+when the component starts:
 
-The V1 frontend and backend network roles remain separate: engine-replica
-traffic uses the storage network when configured, while the `tgt-blockdev`
-iSCSI portal and `tgt-iscsi` advertised endpoint stay on the IM Pod network.
-Explicit family selection is strict on Pod IPs for these V1 frontends; `lhnet1`
-is never a V1 frontend portal. V2 is unchanged: an Engine chooses its backend
-target address from the selected process family
-(`GetIPForPodByNetworkAndFamily`). An EngineFrontend normally exports the
-backend Engine target address supplied by the manager; it does not invent a
-second host-facing NVMe/TCP address. Its local family-based address fallback is
-only for disabled frontends serving internal gRPC commands.
-`endpoint-network-for-rwx-volume` continues to select the workload-facing NFS
-network.
-Issue 13864 provides the generic automatic BI address capability without
-depending on the 13050 setting. Omitted-family internal BI transfers use the
-common storage-first resolver: a usable `lhnet1` address is selected first,
-and a primary Pod IP is used only when `lhnet1` is absent. A present but
-unreadable or unusable `lhnet1` is an error. Explicit BI family selection is
-independent of the Instance Manager process and is supplied by the BIM/BIDS
-process startup family from the configured setting.
-`PrepareDownload` is a separate manager HTTP-proxy path: it uses
-`GetBackingImageDownloadAddress` and returns the primary `POD_IP`; it must not
-use storage-network selection or the preferred data-engine family.
+- Instance Manager (IM) Pod: the manager adds the daemon argument
+  `--ip-family ipv4` or `--ip-family ipv6`. The IM daemon gives the family
+  only to its SPDK (Storage Performance Development Kit) server. Thus the
+  argument controls the V2 data engine.
+- V1 engine process: the manager adds the engine argument `--ip-family` on
+  create and on live upgrade. The engine uses it only to select the portal of
+  a new `tgt-blockdev` iSCSI login. For an explicit family, the engine image
+  must report the command-line interface (CLI) API version 13 or later.
+- Backing Image Manager (BIM) and Backing Image Data Source (BIDS) Pods: the
+  manager adds the argument `--ip-family`. The BIM or BIDS process uses the
+  family for its internal transfer addresses.
 
-The setting covers data-plane traffic only. Kubernetes control-plane Services
-and their Helm chart configuration remain unchanged. Dynamic Share Manager
-Services retain their existing data-plane-specific reconciliation behavior.
+The manager also uses the family when it selects the addresses that it writes
+into the status of Longhorn resources. These include the control addresses
+`InstanceManager.status.ip` and `BackingImageManager.status.ip`, and the
+storage addresses of instances. The manager records the family of each IM Pod
+in the new field `InstanceManager.status.ipFamily`.
+
+V1 and V2 keep their network roles. Engine-replica traffic uses the storage
+network when it is configured. The V1 frontend uses the IM Pod network. These
+items do not change: the V1 `PortArgs` listeners, the IM and SPDK gRPC
+contracts, and the persisted metadata of replicas and engine frontends.
+
+This enhancement also adds a Service policy that does not depend on the
+setting. The manager sets `ipFamilyPolicy: PreferDualStack` on every Share
+Manager Service of a ReadWriteMany (RWX) volume. On a dual-stack cluster, a
+selector Service then gets a ClusterIP of each family. The published NFS
+endpoint does not change.
 
 ### Related Issues
 
@@ -50,561 +50,731 @@ Services retain their existing data-plane-specific reconciliation behavior.
 
 ## Motivation
 
-Longhorn may use the Kubernetes Pod network or an optional Multus storage
-network, and either may be dual-stack. Before this enhancement, operators could
-not consistently select one family for all data-engine processes when Pod
-address ordering differed between nodes. A process-owned startup choice gives
-all objects in that process the same family-selection policy and listener
-constraints without changing the V1 `PortArgs` transport or persisted
-Replica/Frontend metadata. With unspecified `default`, backend addresses may
-still follow network/interface ordering; only an explicit family is strict.
-V1 frontends instead use the Pod network deterministically, independently of
-storage-network address ordering.
+Longhorn can use the Kubernetes Pod network and an optional Multus storage
+network. Each network can be dual-stack. Before this enhancement, the
+operator could not select one IP family for data-engine traffic. The address
+that Longhorn used depended on the order of the addresses, or on a string sort
+of the addresses. The result can be different on each node.
 
-Backing Image transfers also need deterministic network selection, but their
-storage transfer path and manager-facing download proxy have different network
-roles. A single rule for both would either send storage traffic over the wrong
-network or make manager HTTP downloads unreachable. The implementation keeps
-those paths distinct.
+Issue 13864 is done in the current release. It added automatic storage-first
+address selection for internal BI transfers. It kept the primary Pod IP for
+the BI download proxy. This enhancement adds an explicit family to the same
+selection. It does not change the automatic selection for `default`.
 
 ## Goals
 
-- Add `default`, `ipv4`, and `ipv6` to the 13050 setting; omit the daemon
-  `--ip-family` argument for `default` and pass `ipv4` or `ipv6` explicitly.
-- Apply one immutable family to all V1 and V2 instances in each process.
-- Keep `default` compatible with existing unspecified-family data-engine
-  selection.
-- Enforce an all-volumes-detached gate before applying a changed setting.
-- Detect a running Pod whose `--ip-family` differs and report it unsynchronized;
-  converge by normal Pod recreation, not in-place mutation.
-- Keep storage-network selection authoritative for explicit backend traffic and
-  fail closed when the requested family is unavailable.
-- Keep V1 frontend portals on the Pod network, with strict explicit-family Pod
-  address selection and no storage-IP fallback.
-- Preserve persisted Replica and EngineFrontend formats and existing recovery
-  ownership rules.
-- Keep Engine backend addressing separate from EngineFrontend host-facing
-  export addressing and from the RWX endpoint network.
-- Provide the 13864 generic BI automatic address capability independently of
-  the 13050 setting; explicit selection remains process-owned.
-- Use storage-first selection for internal BI transfers and primary Pod IP for
-  the `PrepareDownload` manager HTTP-proxy path.
-- Keep Kubernetes control-plane Service manifests and Helm values unchanged.
-- Preserve existing Share Manager data-plane Service behavior.
+- Add the setting `preferred-data-engine-ip-family` with the values `default`,
+  `ipv4`, and `ipv6`.
+- Keep the address selection of the current release for `default`.
+- With `ipv4` or `ipv6`, select only usable addresses of that family for new
+  data-engine and BI transfer addresses. Fail the selection when there is no
+  such address.
+- Apply a changed value only when all volumes are detached. Apply it through
+  the normal Pod lifecycle, not through a change in a running process.
+- Show the family of each IM Pod in `InstanceManager.status.ipFamily`, and
+  show a mismatch with the setting in the `SettingSynced` condition of the
+  Instance Manager.
+- Keep the V1 frontend on the IM Pod network and the engine-replica traffic on
+  the storage network.
+- Keep the persisted formats of replicas and engine frontends.
+- Keep the BI download proxy on the primary Pod IP.
+- Let clients of both families reach a Share Manager selector Service on a
+  dual-stack cluster.
 
 ## Non-goals
 
-- Per-create or per-instance family fields in V2 APIs, CRDs, or SPDK metadata.
-- A process-wide family RPC setter or live listener mutation.
-- Adding a new Instance Manager or SPDK RPC capability version for IP-family support.
-- Adding family metadata to Replica xattrs, Replica Head metadata, or the
-  EngineFrontend persisted record.
-- Changing `endpoint-network-for-rwx-volume` or selecting the workload NFS
-  family from the backend setting.
-- Changing BI CR, UUID, file-map, or on-disk file reuse behavior.
-- Falling back from an explicit family to the opposite family or to the cluster
-  network.
-- Adding user-facing V2 BackingImage, Shard, or ShardGroup manager lifecycles.
-- Configuring Kubernetes, kubelet, CNI, Multus, routing, or firewall rules.
-- Configuring IP families for Kubernetes control-plane Services.
+- A family field in a create request, in the custom resource definition
+  (CRD) of an instance, or in SPDK metadata.
+- A gRPC method that changes the family of a running process.
+- A new IM or SPDK gRPC capability version.
+- Family metadata in replica xattrs, replica head metadata, or the persisted
+  engine frontend record.
+- A change of `endpoint-network-for-rwx-volume`, or a selection of the NFS
+  client family from this setting.
+- A change of BI CRs, UUIDs, or file maps.
+- A fallback from an explicit family to the other family or to another
+  network, for data-engine traffic and BI transfers.
+- Manager lifecycles for V2 backing images, shards, or shard groups.
+- Configuration of Kubernetes, kubelet, CNI, Multus, routes, or firewall rules.
+- A change of the static Kubernetes Services of the Longhorn control plane,
+  such as `longhorn-backend` and `longhorn-frontend`, or a Helm value for them.
 
 ## Terminology and Network Boundaries
 
-### Process IP family
+### Abbreviations
 
-The family parsed from the Instance Manager daemon `--ip-family` argument. The
-daemon accepts an empty value, `ipv4`, or `ipv6`; the setting's user-facing
-`default` value is serialized as empty. It is immutable for the process and is
-inherited by every V1 and V2 data-engine object hosted there.
+- BI: Backing Image. A BI copy is one stored copy of a BI on one disk.
+- BIDS: Backing Image Data Source.
+- BIM: Backing Image Manager.
+- CLI: command-line interface.
+- CNI: Container Network Interface.
+- CRD: custom resource definition.
+- FQDN: fully qualified domain name.
+- IM: Instance Manager.
+- NFS: Network File System.
+- NVMe-oF: NVMe over Fabrics. NVMe/TCP is its TCP transport.
+- RWX: ReadWriteMany.
+- SPDK: Storage Performance Development Kit.
 
-### Backend data-engine address
+### Setting family
 
-The address used for engine-replica traffic and, for V2, the Engine storage
-listener and target. With a configured storage network, selection is
-authoritative to that network; without one, the Pod network is used.
-`GetIPForPodByNetworkAndFamily` performs the family-constrained selection.
-This does not select the V1 frontend portal.
+The family that the value of `preferred-data-engine-ip-family` selects:
+`ipv4`, `ipv6`, or none for `default`. The manager reads it when it creates a
+Pod or an engine process, and when it selects some status addresses.
 
-### V2 EngineFrontend host-facing address
+### Pod family
 
-The NVMe/TCP frontend exports the backend Engine target address supplied by the
-manager (`TargetAddress`/`TargetIP`). It is not a separately selected local
-frontend address. If the frontend is disabled and the target is empty, the
-server uses its process-family Pod address only for local internal gRPC
-commands.
-
-### Storage network
-
-The optional Multus network configured by `storage-network` is authoritative
-for explicit backend data-engine and internal BI transfer selection. A present
-but unusable `lhnet1` is an error for automatic storage-first BI selection.
-It does not select V1 frontend portals or advertised iSCSI endpoints.
+The family of the `--ip-family` argument of an IM, BIM, or BIDS Pod. The
+manager writes this argument when it creates the Pod. For `default`, the
+manager does not write the argument. The Pod family does not change while the
+Pod runs. After a setting change, the Pod family and the setting family can
+be different until the manager creates the Pod again.
 
 ### Primary Pod IP
 
-The primary Pod IP is used by the manager-facing `PrepareDownload` proxy
-address getter. For internal BI automatic selection it is used only when
-`lhnet1` is absent and the primary value validates. For BIM and BIDS,
-`Status.IP` is the manager-selected Pod-network control address, while
-`Status.StorageIP` is the internal transfer address. Explicit family selection
-can make the control address differ from the primary `POD_IP`; the download
-helper still returns the primary address.
+The address in `pod.status.podIP`. In the container, the environment variable
+`POD_IP` holds the same address.
 
-### Generic BI automatic resolver
+### Pod network address of a family
 
-The 13864 resolver used by BI Receive, Send, and internal transfer/status paths
-when no family is supplied. It selects the first usable address on `lhnet1` in
-interface/CNI order. If `lhnet1` is present but unreadable or has no usable
-candidate, it returns an error and does not use `POD_IP`. If `lhnet1` is absent,
-it validates and returns primary `POD_IP`. Explicit family selection is owned by
-the 13050 process setting.
+An address of the family on the Kubernetes Pod network:
 
-### PrepareDownload address
+- Manager: the first usable address of the family in `pod.status.podIPs`. If
+  that list is empty, the manager examines `pod.status.podIP`.
+- Process: `POD_IP` in canonical form, if it has the family. If not, the
+  first usable address of the family on the interface that holds `POD_IP`.
 
-`PrepareDownload` is manager HTTP-proxy traffic, not a storage transfer address.
-`GetBackingImageDownloadAddress` returns the primary `POD_IP` so the manager can
-reach the backing-image HTTP endpoint. It does not consult storage-first BI
-selection and does not inherit `preferred-data-engine-ip-family`.
+A usable address is a global unicast address.
 
-### Applied setting
+### Storage network
 
-The `Applied` status of the setting keeps its existing meaning for Danger Zone
+The optional Multus network that the setting `storage-network` configures.
+Its interface in the Pod is `lhnet1`. The storage network carries
+engine-replica traffic and internal BI transfers. It does not carry V1
+frontend traffic.
+
+### Storage-first runtime selection
+
+The selection that a Longhorn process does at run time with
+`GetIPForPodByNetworkAndFamily` of `longhorn/go-common-libs`. Issue 13864 uses
+it with no family. It examines the network interfaces of the Pod:
+
+1. If `lhnet1` has a usable address of the family, it returns the first one.
+2. If `lhnet1` is absent, it returns the Pod network address of the family.
+3. If `lhnet1` is present but Longhorn cannot read it, or it has no usable
+   address of the family, it returns an error.
+
+With no family, step 2 returns `POD_IP` in canonical form. The SPDK server,
+BIM, and BIDS use this selection.
+
+### Manager status selection
+
+The selection that the manager does when it writes a storage address into a
+status. It reads the Pod status and the CNI annotation, not the network
+interfaces.
+
+- With no family, the manager keeps `GetIPFromPodByCNISetting` of the current
+  release. It sorts the addresses of the storage network in the CNI annotation
+  as strings, and it returns the first one. It returns the primary Pod IP if
+  there is no storage network, or if it cannot read the annotation.
+- With a family, it returns the first usable address of the family on the
+  storage network, in annotation order. Without a storage network, it returns
+  the Pod network address of the family. If there is no such address, the
+  selection fails.
+
+### Control address
+
+An address that the manager uses for management requests to a Longhorn Pod.
+The manager uses gRPC to `InstanceManager.status.ip` and
+`BackingImageManager.status.ip`, and HTTP to `BackingImageDataSource.status.ip`.
+The setting changes these addresses. It does not change the static Kubernetes
+Services of the control plane.
+
+### BI download address
+
+The address that the BIM function `PrepareDownload` returns for the manager
+HTTP proxy. `GetBackingImageDownloadAddress` builds it from the primary Pod IP.
+The setting does not change it.
+
+### Applied setting and SettingSynced
+
+The `Applied` status of the setting keeps its meaning for Danger Zone
 settings. It is `true` when the setting controller synchronizes the setting
-without an error. It does not show that the managed Instance Manager Pods use
-the new family. The `SettingSynced` condition of each Instance Manager shows
-this, as for the other Danger Zone settings. The `Applied` status and the
-`SettingSynced` condition are not per-process runtime state, and they do not
-prove that an endpoint is reachable.
+without an error. It does not show that the IM Pods use the new family.
 
-### Control-plane Services
-
-Kubernetes control-plane Services and their Helm values are outside this
-enhancement and remain unchanged.
+The `SettingSynced` condition of an Instance Manager is the combined result of
+the setting checks for the IM Pod, including the hugepage check. If the Pod
+argument is not equal to this setting, the condition is `False`, and its
+message names `preferred-data-engine-ip-family`. The manager updates the
+condition only for a running Instance Manager with no running or starting
+instance. In other cases, the condition keeps its last value. The condition
+does not show that an address of the family is available.
 
 ## Proposal
 
-### Runtime Setting contract
+### Runtime setting contract
 
 `Setting/preferred-data-engine-ip-family` is a Danger Zone string setting:
 
 - Default: `default`.
 - Choices: `default`, `ipv4`, `ipv6`.
-- Invalid values are rejected by runtime Setting validation.
-- The setting is changed through the Settings CR/API, not through a Helm value.
+- The runtime setting validation rejects other values. It removes leading and
+  trailing spaces before it compares a value.
+- The operator changes the setting through the Setting CR or the Longhorn
+  API. The chart has no Helm value for it.
 
-### Runtime application and observed-family state
+### Detached-volume gate
 
-Changing the setting requires all volumes to be detached. Admission rejects
-the change while volumes are attached, leaving the setting, Instance Manager
-Pod UIDs, startup arguments, and data-engine behavior unchanged.
+The manager rejects a change of the effective value while a volume is not
+detached. Then the manager does not change the setting, the Pod arguments,
+or the Pods.
 
-The gate is part of the runtime Setting validation, so it applies when the
-setting is created and when it is updated. A value that differs from the
-current effective value fails while a volume is not detached. When the
-setting does not exist, the effective value is the definition default
-`default`. An unchanged value always passes. The manager validates customized
-values from the `longhorn-default-setting` ConfigMap with the same check, so a
-customized value cannot bypass the gate.
+The gate is part of `DataStore.ValidateSetting`. Thus it applies when an
+operator or the manager creates or updates the setting. The gate compares the
+proposed value with the effective value in the manager cache. If the setting
+does not exist, the effective value is the default of the setting definition.
+An unchanged value always passes.
 
-The manager records the observed Pod argument in
-`InstanceManager.status.ipFamily` during Pod status synchronization. The field
-is a string: `""` means default address selection, while `ipv4` and `ipv6`
-record an explicit family. It is not initialized from the desired Setting or
-peer consensus. It describes Pod configuration, not readiness; current state
-and usable endpoint addresses remain subject to their existing checks.
+The manager also uses `ValidateSetting` for a customized value in the
+`longhorn-default-setting` ConfigMap. Thus a customized value cannot bypass
+the gate.
 
-The manager compares the `--ip-family` argument of the Instance Manager Pod
-with the desired setting in the same check as the other Danger Zone settings.
-An absent argument is the same as `default`. An argument that is not exactly
-one `ipv4` or `ipv6` value counts as a mismatch. On a mismatch, the
-`SettingSynced` condition of the Instance Manager is `False`, and its message
-names `preferred-data-engine-ip-family`. The manager compares the values only
-when the Instance Manager is running and has no running or starting instance.
-In other cases, the condition keeps its last value.
+### Instance Manager Pods
 
-The existing `handlePod` lifecycle recreates mismatched Pods, subject to its
-existing live-instance and resource-safety checks. No separate IP-family reconciliation phase or controller-side setting
-enum validator is needed. The replacement process starts with the new
-argument; a live listener is not mutated in place.
+The manager adds `--ip-family ipv4` or `--ip-family ipv6` to the daemon
+arguments of each new IM Pod, for V1 and V2. For `default`, it adds no
+argument. The daemon parses the value at startup. It accepts an empty value,
+`ipv4`, and `ipv6` in any letter case. It stops with an error for other values.
 
-BIM reconciles its own Pod arguments against the same setting through its
-existing Pod lifecycle. It does not require an Instance Manager initialization
-marker or a separate peer-consensus barrier. BIM restart reuses completed
-backing-image files and UUIDs.
+The daemon gives the family only to its SPDK server. Thus the argument has an
+effect in the process only for the V2 data engine. The listeners of the IM
+gRPC services do not change. For a V1 IM Pod, the manager uses the Pod family
+when it selects status addresses (see "Address selection").
 
-A BIDS Pod takes the setting value that is current when the Pod is created.
-A setting change does not delete or restart a running BIDS Pod, and the BIDS
-controller does not watch the setting. The running Pod keeps its startup
-family and reports the address of that family until its transfer finishes.
-Longhorn does not create an upload, clone, or restore BIDS Pod again, so a
-restart for the family would fail the backing image. The detached-volume gate
-does not stop these transfers. Other Danger Zone settings do not restart BIDS
-Pods either.
+### Observed family
 
-Existing attached or attaching volumes continue using the family of their
-current Instance Manager process. New objects inherit the process family after
-that process has converged. A process cannot serve different V1/V2 families by
-mixing create requests.
+The manager writes the Pod family into `InstanceManager.status.ipFamily` when
+it synchronizes the status with the Pod. The field is a string. It is empty in
+these cases:
 
-### Family propagation
+- The Pod has no `--ip-family` argument (`default`).
+- The argument is not one `ipv4` or `ipv6` value. Examples are an unknown
+  value, a missing value, two arguments, or a value in upper case. The manager
+  logs a warning.
+- The Pod has no `instance-manager` container. The manager logs a warning.
+- The Pod does not exist.
 
-The daemon parses an empty value, `ipv4`, or `ipv6` once at startup. Empty is
-the transport representation of user-facing `default`. It passes the result to
-its SPDK server and all hosted Engine, EngineFrontend, Replica, Backup, and
-internal BackingImage objects. The SPDK and Instance Manager RPC create
-contracts do not gain `ip_family` fields or a new RPC capability version.
+The manager does not copy the setting into this field. The consumers of the
+field use the selection for no family when the field is empty.
 
-V1 managers retain `PortArgs` and the daemon's process-wide listener policy.
-Manager V1 engine create and live-upgrade commands additionally pass
-`--ip-family ipv4` or `--ip-family ipv6` from the existing setting to engine
-binaries reporting CLI API version 13 or later. Empty or `default` omits this
-engine flag. An explicit family with an older engine image fails before the
-Instance Manager create or replace RPC, with the setting, image, reported CLI
-API version, and remediation in the error. Replica command construction is
-unchanged; it does not receive a new flag. V2 Engine and Replica listeners,
-exposes, callbacks, and Backup operations use the immutable process family.
+### Synchronization and Pod recreation
 
-The EngineFrontend manager supplies the backend Engine target address. On
-reconnect, the persisted target address remains the source of the NVMe/TCP
-endpoint, and the recovered frontend is constructed with the Instance Manager
-process family. An explicitly configured family conflict in persisted target
-addresses is logged as a warning; it does not introduce a new recovery
-rejection or cleanup lifecycle. No family field is added to the persisted record.
+The manager compares the Pod argument with the setting in the same check as
+the other Danger Zone settings. An absent argument is equal to `default`. An
+argument that is not valid is a mismatch. On a mismatch, the `SettingSynced`
+condition of the Instance Manager is `False`, and its message names
+`preferred-data-engine-ip-family`.
 
-Recovered and fresh Replica/Frontend objects are constructed with the hosting
-process family. Replica recovery reconstructs logical state and selects its
-bound address when preparing exposure; it has no persisted family/address
-field to validate. The server passes its configured family explicitly to
-`NewBackup`, including when no Replica exists. Backup does not infer its family
-from Replica state. Restore retains the hosting Replica's process family; no
-xattr or durable family metadata is invented.
+The manager compares the values only when the Instance Manager is running and
+has no running or starting instance. The existing `handlePod` function then
+deletes the Pod and creates it again with the new argument. Its existing
+checks can stop the deletion. An example is the hugepage capacity check of a
+V2 Instance Manager.
 
-### Address selection and strictness
+### Backing Image Manager and Backing Image Data Source Pods
 
-For explicit `ipv4` or `ipv6` backend selection, a matching usable address must
-exist on the authoritative storage network, or on the Pod network when no
-storage network is configured. Missing, malformed, or opposite-family addresses
-are errors. No opposite-family or cluster-network fallback is permitted.
+The manager adds `--ip-family` to new BIM and BIDS Pods, as for IM Pods. With
+an explicit family, it also writes the wildcard address of the family into
+`--listen` and `--sync-listen`: `0.0.0.0` for `ipv4` and `[::]` for `ipv6`.
+For `default`, these arguments stay `:<port>`.
 
-The `default` backend data-engine family is unspecified. Without a storage
-network, the manager preserves the exact primary `POD_IP`. With a storage
-network, it retains the legacy CNI address selection, including primary-Pod-IP
-fallback on CNI resolution failure. This unchanged backend behavior is distinct
-from strict explicit-family selection and the generic BI runtime resolver below.
+The BIM controller watches the setting. If the argument of a BIM Pod is not
+equal to the setting family, the controller sets the BIM state to `error`.
+The existing restart path then deletes the Pod and creates it again. The new
+BIM Pod reuses the completed BI copies and their UUIDs.
 
-V1 frontend address selection is separate and always uses the IM Pod network.
-For `tgt-blockdev`, `default` uses the exact `POD_IP`; an explicit family must
-exist on the interface holding `POD_IP`. Without `POD_IP`, only unspecified
-standalone use retains legacy enumeration; explicit selection errors.
-For `tgt-iscsi`, `default` preserves `engine.Status.IP` exactly; an explicit
-family selects the matching IM Pod IP strictly. A missing requested Pod family
-is a resolution error, even when a matching storage IP exists. Neither V1
-frontend selects `lhnet1` or `Status.StorageIP`. Engine-replica traffic stays on
-the storage network, and V2 address selection is unchanged.
+A BIDS Pod takes the setting family when the manager creates it. A setting
+change does not delete or restart a running BIDS Pod, and the BIDS controller
+does not watch the setting. Longhorn does not create an upload, clone, or
+restore BIDS Pod again. If Longhorn restarts such a Pod for the family, the
+backing image fails. The detached-volume gate does not stop these transfers.
 
-This separation preserves the original storage-network design. The V1
-`tgt-blockdev` initiator runs in the host network namespace, which may not reach
-the same node's ipvlan/macvlan storage-network Pod interface. V2 initiates NVMe/TCP
-inside the IM Pod network namespace and retains its storage-network endpoint.
+### V1 data engine
 
-Internal BI Receive, Send, and storage transfer operations use the 13864
-storage-first resolver when family is omitted. Explicit BI family selection is
-independent of the data-engine process and comes from the BIM/BIDS process
-startup family. `PrepareDownload` instead calls
-`GetBackingImageDownloadAddress` and uses primary `POD_IP` for manager HTTP
-proxy reachability; neither storage selection nor the 13050 setting changes
-that address.
+The V1 data engine gets the family from the manager, not from the IM daemon.
 
-IPv6 host-port formatting remains bracket-safe. A wildcard listener must not be
-characterized as IPv4-only: Go `net.Listen("tcp", ...)` may accept both
-families on supported Linux configurations.
+For an explicit family, the manager adds `--ip-family ipv4` or
+`--ip-family ipv6` to the engine command on create and on live upgrade. For
+`default`, it adds no argument, and the version gate below does not apply.
+The existing engine image checks still apply. With an explicit family, the
+engine image must report CLI API version 13 or later. Otherwise, the manager
+stops before the IM create or replace request.
 
-### Share Manager data-plane Services
+The error names the setting, the family, the image, and its CLI API version.
+It also gives two remedies: upgrade the engine image, or set the setting to
+`default`.
 
-Dynamic Share Manager selector and headless Services continue to use
-`PreferDualStack`, with Kubernetes single-stack fallback. Existing objects are
-updated in place, preserving their Service UID and existing primary ClusterIP
-when present. Generic `DataStore.CreateService` remains policy-agnostic for
-SystemRollout and system backup restore behavior.
+The manager reads the setting family for this argument. It does not read the
+Pod family. After a setting change, the two families are equal when the
+manager has recreated the IM Pods (see "Risks and Limitations").
+
+The V1 engine uses the family only for a new `tgt-blockdev` iSCSI login (see
+"V1 frontend"). Other frontends ignore it. The replica command gets no new
+argument. The V1 engine and replica processes keep the `PortArgs` of the
+manager, `--listen,:`, which is a wildcard listener. The IM process manager
+still allocates the ports and appends them to these arguments.
+
+The manager selects the storage addresses of V1 engines and replicas with the
+Pod family of their Instance Manager (see "Address selection").
+
+### V2 data engine
+
+The V2 data engine gets the family from the IM daemon argument. The SPDK
+server keeps the family for the life of the process. The IM and SPDK create
+requests have no family field.
+
+The server gives its family to each engine, replica, shard, and shard group
+that it creates or recovers, and to each backup. These objects select their
+own address with the storage-first runtime selection and the server family.
+In the current release, they use the same selection with no family. Thus
+`default` does not change the V2 address selection, and an explicit family
+makes it strict.
+
+SPDK backing image objects do not get the family. They always use the
+selection with no family, because V2 backing images are deprecated
+(longhorn/longhorn#12237).
+
+The SPDK server formats the NVMe-oF endpoint with `net.JoinHostPort`. Thus an
+IPv6 endpoint has the form `nvmf://[<address>]:<port>/<nqn>`. In the current
+release, the IPv6 address had no brackets.
+
+### V2 engine frontend
+
+An engine frontend has no family field. The manager gives it the target
+address of the backend engine (`TargetAddress`). If the manager has no
+complete target host and port, it sends an empty target address. An example
+is a disabled frontend, which has no NVMe-oF listener.
+
+`EngineFrontendCreate` uses the server family at the request boundary:
+
+- If the request has a target address and the server family is explicit, the
+  server compares the two families. On a mismatch, it returns
+  `InvalidArgument`.
+- If the request has no target address, the server builds a local address
+  with the storage-first runtime selection and the server family. If the
+  selection fails, it returns `Internal`. In the current release, it returned
+  `InvalidArgument` for this case.
+
+For a replica add, the server builds its local callback address with the
+same selection. `EngineFrontendSwitchOver` checks the format of its target
+address, but not its family.
+
+On recovery, the server reads the persisted target address and path
+addresses. If the server family is explicit, it examines each nonempty
+address. If an address has another family or the server cannot parse it, the
+server logs a warning and continues the recovery. It does not add a new
+rejection or a new cleanup. The normal recovery errors do not change. The
+persisted record has no family field.
+
+### Backup and restore
+
+The server gives its family to `NewBackup`. The backup selects its own
+address with this family. It does not read the family from the replica. The
+server method `ReplicaBackupCreate` requires a replica. `NewBackup` also
+accepts no replica, so only a unit test of the constructor can examine that
+case.
+
+A restore uses the address of its replica. The replica has the server family.
+
+### V1 frontend
+
+Both V1 frontends stay on the IM Pod network. Neither frontend uses `lhnet1`
+or `status.storageIP`.
+
+- `tgt-blockdev`: the engine selects the portal of a new iSCSI login. For
+  `default`, the portal is the primary Pod IP in canonical form. For an
+  explicit family, it is the Pod network address of the family, from
+  `GetClusterNetworkIPByFamily`. If there is no such address, the login
+  fails. Without `POD_IP`, only `default` uses the host address discovery of
+  the current release.
+- `tgt-iscsi`: the manager selects the advertised endpoint. For `default`, it
+  uses `engine.status.ip`. For an explicit family, it uses the Pod network
+  address of the family of the IM Pod. If there is no such address, the
+  endpoint resolution fails, also when the storage network has an address of
+  the family.
+
+The `tgt-blockdev` initiator runs in the host network namespace. The host
+initiator cannot reach a Multus storage network that is local to the Pod. The
+V2 NVMe/TCP initiator runs in the IM Pod network namespace, and it keeps its
+storage network endpoint.
+
+### Address selection
+
+| Address | Selector and family | `default` | Explicit family |
+| --- | --- | --- | --- |
+| `InstanceManager.status.ip` | Manager, Pod family | Primary Pod IP | Pod network address of the family. If none, the primary Pod IP. |
+| Instance `status.storageIP` (engine, replica, engine frontend) | Manager, Pod family of the IM | Manager status selection with no family | Strict manager status selection |
+| Shard and shard group storage address | Manager, `--ip-family` argument of the IM Pod | Manager status selection with no family | Strict manager status selection |
+| `status.storageIP` and `status.ip` of BIM and BIDS | Manager, Pod family | Manager status selection with no family; primary Pod IP | Strict manager status selection; Pod network address of the family |
+| V2 engine, replica, shard, shard group, backup | SPDK server family | Storage-first runtime selection with no family | Strict storage-first runtime selection |
+| V2 engine frontend local fallback and callback address | SPDK server family | Storage-first runtime selection with no family | Strict storage-first runtime selection |
+| BIM `Sync` receiver, BIDS volume export receiver | BIM or BIDS process family | Storage-first runtime selection with no family | Strict storage-first runtime selection |
+| BIM `Send` target | Request | `req.ToAddress` from the receiving BIM | `req.ToAddress` from the receiving BIM |
+| V1 `tgt-blockdev` portal of a new login | Engine argument | Primary Pod IP | Pod network address of the family |
+| V1 `tgt-iscsi` endpoint | Manager, setting family | `engine.status.ip` | Pod network address of the family |
+| BI download address | BIM process | Primary Pod IP | Primary Pod IP |
+| BIDS upload proxy address | Manager | Primary Pod IP | Primary Pod IP |
+| Source address of a V2 backing image (manager) | Manager, `--ip-family` argument of the IM Pod | Manager status selection with no family | Strict manager status selection |
+
+For an explicit family, each selector that gets the family skips the
+candidates that are not usable addresses of the family. If no candidate is
+left, the selection fails. Such a selector does not use an address of the
+other family. Each selector examines one network:
+
+- The manager status selection examines the configured storage network. If
+  that network is missing in the CNI annotation, the selection fails.
+- The storage-first runtime selection does not read the `storage-network`
+  setting. It examines `lhnet1` if the interface is present, and the Pod
+  network if it is absent.
+
+The exceptions to the strict selection are:
+
+- The control address of an Instance Manager. The manager uses the primary
+  Pod IP so that it can still reach the IM. It logs a warning when the IM
+  becomes running or when its recorded address changes.
+- The portal of an existing V1 session (see "Existing sessions").
+- The persisted addresses of a recovered engine frontend (see "V2 engine
+  frontend").
+- The BI download address and the BIDS upload proxy address. They do not use
+  the family. They are always the primary Pod IP.
+
+The error "present but unusable `lhnet1`" comes only from the storage-first
+runtime selection. The manager status selection reads the CNI annotation and
+not the interface.
+
+The manager `BuildTargetAddress`, the V1 iSCSI endpoint, and the SPDK
+endpoints join a host and a port with `net.JoinHostPort`. Thus an IPv6
+address has brackets. A wildcard listener is not IPv4-only: Go
+`net.Listen("tcp", ...)` can accept both families on Linux.
+
+### Share Manager Services
+
+This is a new policy. The current release does not set an IP family policy
+on Share Manager Services.
+
+The manager sets `ipFamilyPolicy: PreferDualStack` when it creates a Share
+Manager Service. It updates an existing Service with another policy when it
+synchronizes the Service of a running Share Manager. The update keeps the
+Service UID and the primary ClusterIP. The policy applies to
+all Share Manager Services, also on a single-stack cluster. There, Kubernetes
+assigns one family, so the Service does not change in practice.
+
+The reason is reachability on a dual-stack cluster. A selector Service with
+one family has no ClusterIP of the other family. With `PreferDualStack`, it
+gets a ClusterIP of each family, and an NFS client of either family can reach
+it. The manager still publishes the primary ClusterIP as the endpoint. Thus
+the published endpoint does not change.
+
+If `endpoint-network-for-rwx-volume` is set, the Service is headless
+(`clusterIP: None`). The policy then gives no ClusterIP. As in the current
+release, the manager writes the address that `GetIPFromPodByCNISetting`
+selects into the Endpoints, and it publishes the FQDN.
+
+`DataStore.CreateService` does not set a policy. Thus its other callers, such
+as system rollout and system backup restore, do not change.
 
 ## Compatibility and Upgrade Strategy
 
 ### Default compatibility
 
-The runtime Setting default is `default`. Without a storage network, backend
-data-engine selection preserves the exact primary `POD_IP`. With a storage
-network, default retains the legacy CNI selection and its primary-Pod-IP fallback
-on resolution failure. Explicit `ipv4` or `ipv6` makes the configured storage
-network authoritative for backend traffic and fails closed if that family is
-unavailable. Existing Pods keep their current startup family until a setting
-change passes the detached-volume gate and normal Pod recreation occurs. A
-setting change does not recreate a running BIDS Pod: the Pod finishes with its
-startup family, and a new BIDS Pod takes the setting value when it is created.
+The setting default is `default`. With `default`, the manager writes no new
+Pod argument and no new engine argument. The address selectors are the
+selectors of the current release. These changes apply also with `default`:
 
-The detached-volume gate also applies when the setting is created. On an
-upgrade, the `longhorn-default-setting` ConfigMap can hold a customized
+- The Share Manager Services get `PreferDualStack`.
+- An IPv6 NVMe-oF endpoint has brackets.
+- `EngineFrontendCreate` returns `Internal` when it cannot select a local
+  address for an empty target.
+- BIM `Sync` resolves the receiver address before it starts the receiver. If
+  the selection fails, `Sync` fails before the receiver examines the disk for
+  a usable BI copy. The manager `Fetch` path for a BI copy does not change.
+
+The detached-volume gate also applies when the manager creates the setting.
+On an upgrade, the `longhorn-default-setting` ConfigMap can hold a customized
 `ipv4` or `ipv6` value. If a volume is not detached, the manager does not
 apply this value. It logs a warning, and the setting starts as `default`. To
 apply the value, detach all volumes and change the setting.
 
-V1 `tgt-blockdev` portals and `tgt-iscsi` advertised endpoints stay on the IM Pod
-network, never the storage network. At `default`, the block-device portal is the
-exact `POD_IP`, and the advertised iSCSI endpoint preserves `engine.Status.IP`.
-An explicit family is strict on the Pod-network addresses: no opposite-family
-or storage-IP fallback is permitted. `tgt-blockdev` continues to expose the
-process-provided device path; SPDK endpoints are also unchanged. Engine-replica
-traffic remains on the storage network. Existing V1 sessions retain their
-portal through reload, live upgrade, and rescan; detach/reattach selects the
-new portal policy. V2 continues initiating its storage-network connection from
-the IM Pod network namespace.
-
-Issue 13864 BI operations are independently usable without the 13050 setting.
-Their internal omitted-family operations use storage-first resolution, while
-`PrepareDownload` uses primary `POD_IP` through its dedicated getter. Explicit
-BI family selection follows the BIM/BIDS process startup family, and a present
-unusable `lhnet1` is an internal BI resolution error, not a primary-IP fallback.
-
 ### V1 engine image compatibility
 
-Use engine images reporting CLI API version 13 or later before selecting an
-explicit family for V1 volumes. Both initial creation and live upgrade reject
-older images rather than silently omit the requested family. The actionable
-error allows either upgrading the engine image or returning the setting to
-`default`. Default-family requests keep the previous engine arguments and work
-with older CLI versions. This is engine CLI gating, not a new Instance Manager
-or SPDK protobuf capability. No additional admission check is implemented here.
+An explicit family for V1 volumes requires an engine image with CLI API
+version 13 or later. The manager rejects an older image on create and on live
+upgrade. It does not silently omit the argument. With `default`, the engine
+arguments do not change, so an older image works. This is a gate of the
+engine CLI, not of an IM or SPDK gRPC capability. Admission does not apply
+this gate. The existing engine image checks of admission still apply.
+
+### Existing sessions
+
+An existing V1 session keeps its portal through reload, live upgrade, and
+rescan, if the engine can read the portal of the session. If the lookup fails
+or gives no address, the engine selects a new portal with its family. It logs
+a warning only when the lookup fails. A detach and attach uses the new portal
+selection.
 
 ### Safe rollout
 
-1. Deploy code and images that understand the setting and daemon argument.
-2. Keep the setting at `default` while existing volumes remain attached.
-3. Detach every volume before selecting `ipv4` or `ipv6`.
-4. Wait for each Instance Manager Pod to be recreated with the desired
-   `--ip-family` and for synchronization to become healthy.
-5. Start or attach workloads only after the `SettingSynced` condition of each
-   Instance Manager is `True`.
-6. Validate BI internal transfers and `PrepareDownload` separately; the latter
-   must reach the manager proxy through primary `POD_IP`.
+1. Upgrade Longhorn and the engine images. Keep the setting at `default`.
+2. Detach all volumes.
+3. Set the setting to `ipv4` or `ipv6`.
+4. Wait until each Instance Manager has the new `status.ipFamily` and its
+   `SettingSynced` condition is `True`.
+5. Wait until the state of each BIM is `running` again.
+6. Attach the volumes.
 
-A running old Instance Manager does not gain a new family through an API
-request. Mixed-version operation is limited to the behavior supported by the
-running daemon and must not be represented as per-instance family capability.
-
-### Share Manager Service compatibility
-
-`PreferDualStack` remains fallback-compatible for dynamic Share Manager
-Services on single-stack clusters. This fixed data-plane policy does not alter
-static control-plane Services or introduce a Helm value.
+A running IM, BIM, or BIDS Pod does not get a new family through an API
+request. The family changes only when the manager creates the Pod again.
 
 ## Failure Modes
 
-| Failure | Required behavior |
+| Failure | Behavior |
 | --- | --- |
-| Invalid setting | Runtime validation rejects it; no invalid setting is applied. |
-| Attached volume during setting change | Admission rejects the change; the setting, process args, and Pod UIDs do not change. |
-| Running Pod has a different `--ip-family` | The `SettingSynced` condition of the Instance Manager is `False`. The existing `handlePod` lifecycle recreates the Pod. |
-| Explicit backend family unavailable | Endpoint selection fails closed; no opposite-family or cluster fallback. |
-| Present unusable `lhnet1` for internal BI automatic resolution | BI storage selection fails; primary `POD_IP` is not used. |
-| Absent `lhnet1` with invalid primary `POD_IP` | Automatic internal BI resolution fails closed. |
-| `PrepareDownload` request | `GetBackingImageDownloadAddress` supplies primary `POD_IP`; it is independent of storage selection and the preferred family. |
-| Active listener family change requested | Listener is not mutated; process recreation is required. |
-| Malformed or explicitly mismatched persisted EngineFrontend address | Warn and retain the existing recovery path; do not add an IP-family rejection. |
-| Recovered Replica | Hosting process family remains authoritative; no family xattr or Head metadata is invented. |
-| Backup/restore family | Backup receives the hosting server family explicitly; restore uses the hosting Replica's process family. |
-| Existing Share Manager Service | Reconcile in place with `PreferDualStack`, preserving UID and primary ClusterIP when present. |
+| Value that is not valid | The runtime validation rejects it. The manager does not apply it. |
+| Setting change while a volume is not detached | Admission rejects it. The setting, Pod arguments, and Pods do not change. |
+| Customized ConfigMap value while a volume is not detached | The manager logs a warning and does not apply the value. A new setting starts as `default`. |
+| IM Pod argument not equal to the setting | For a running IM with no running or starting instance: `SettingSynced` is `False`, and `handlePod` recreates the Pod. Its existing checks can defer the deletion. For other IMs: no comparison; the condition keeps its last value. |
+| BIM Pod argument not equal to the setting | The controller sets the BIM state to `error` and starts the restart path. If the Pod deletion fails, the controller returns the error and does not write the state. |
+| Running BIDS Pod after a setting change | No change. The Pod keeps its family until it finishes. |
+| No IM Pod address of the explicit family | `InstanceManager.status.ip` is the primary Pod IP. The manager logs a warning when the IM becomes running or its address changes. |
+| No storage address of the explicit family for an engine, replica, or engine frontend (manager) | The manager logs a warning and does not change the stored addresses. A new engine does not start. A replica that is not yet running does not become running: its status update fails the existing replica check, and the controller tries again. (This row describes the current implementation. The behavior for the first transition is under discussion.) |
+| No storage address of the explicit family for a shard or shard group (manager) | The manager clears the storage address of the shard. A shard group refresh can clear its address and keeps its process identity. |
+| No storage address of the explicit family for the SPDK connection of a shard group, or for the source of a V2 backing image (manager) | The manager returns the error, and the reconciliation tries again. |
+| No address of the explicit family for a BIM | The controller sets the BIM state to `error` and starts the restart path. |
+| No address of the explicit family for a BIDS | The manager clears the BIDS addresses, stops the monitor, and tries again. |
+| No address of the explicit family in an SPDK object, BIM, or BIDS process | The operation fails. There is no fallback to the other family or to another network. |
+| `lhnet1` present but not usable, at run time | The storage-first runtime selection fails. It does not use `POD_IP`. |
+| `lhnet1` absent and `POD_IP` not valid, at run time | The storage-first runtime selection fails. |
+| V1 `tgt-blockdev` with no Pod network address of the family | The iSCSI login fails, also when the storage network has an address of the family. |
+| V1 `tgt-iscsi` with no Pod network address of the family | The endpoint resolution fails. The engine monitor logs the error, stops the current refresh, and does not write the other observations of that refresh. It does not clear a stored endpoint. |
+| Explicit family with an engine image older than CLI API version 13 | The manager rejects the engine create or live upgrade before the IM create or replace request. |
+| `EngineFrontendCreate` with a target of another family | The server returns `InvalidArgument`. |
+| `EngineFrontendCreate` without a target, and no local address | The server returns `Internal`. |
+| Persisted engine frontend address of another family, or an address that the server cannot parse | The server logs a warning and continues the recovery. This applies only to a nonempty address and an explicit server family. |
+| Recovered replica | It gets the server family. Longhorn adds no family xattr or head metadata. |
+| `PrepareDownload` | The BI download address is the primary Pod IP. |
+| Existing Share Manager Service | The manager updates it to `PreferDualStack`. The UID and the primary ClusterIP do not change. |
 
 ## API Changes
 
-The public configuration/state changes are the
-`preferred-data-engine-ip-family` runtime Setting and
-`InstanceManager.status.ipFamily`. The Instance
-Manager status field is a string with `""` as the default and `ipv4` or `ipv6`
-for explicit Pod configuration. There is no pointer-based uninitialized state.
-No family field is added to Engine, EngineFrontend, Replica, or Backup objects.
+The public changes are:
 
-The Instance Manager daemon command accepts an empty `--ip-family` value,
-`ipv4`, or `ipv6`; empty is the transport representation of user-facing
-`default`. This is process startup configuration, not a request-level API.
-Existing Instance Manager and SPDK protobuf create messages remain unchanged:
-no per-instance `ip_family` field or IP-family capability version is added.
+- The setting `preferred-data-engine-ip-family`.
+- The field `InstanceManager.status.ipFamily`, a string: `""`, `ipv4`, or
+  `ipv6`. See "Observed family" for the cases in which it is empty.
 
-Manager-facing status reports retain separate `Status.IP` and `Status.StorageIP`
-roles; neither is synonymous with raw primary `POD_IP`. The hosting server
-passes the Backup family independently of the optional Replica address.
-`GetBackingImageDownloadAddress` is the manager-facing download address
-contract and returns primary `POD_IP`.
+This enhancement adds no family field to the Engine, EngineFrontend, Replica,
+or Backup CRDs, and no field to the IM or SPDK gRPC messages.
+
+These process arguments are new:
+
+- IM daemon: `--ip-family` (empty, `ipv4`, or `ipv6`).
+- V1 engine controller: `--ip-family` (empty, `ipv4`, or `ipv6`). The engine
+  CLI API version is 13.
+- BIM daemon and BIDS: `--ip-family` (empty, `ipv4`, or `ipv6`).
+
+The status addresses keep their roles. `status.ip` is a control address, and
+`status.storageIP` is a data address. With an explicit family, `status.ip`
+can be different from the primary Pod IP.
 
 ## Implementation
 
+### longhorn/longhorn-manager
+
+- Register the setting and the detached-volume gate in
+  `DataStore.ValidateSetting`.
+- Add the family arguments to new IM, BIM, and BIDS Pods.
+- Write `InstanceManager.status.ipFamily` from the Pod arguments.
+- Compare the IM Pod argument with the setting in the Danger Zone check, and
+  report a mismatch in `SettingSynced`.
+- Set a BIM to the `error` state when its Pod argument is not equal to the
+  setting.
+- Select the control and storage addresses with the Pod family, as the
+  "Address selection" table shows.
+- Add `--ip-family` to V1 engine create and live upgrade, with the gate on
+  CLI API version 13. Keep the V1 `PortArgs`.
+- Select the V1 `tgt-iscsi` endpoint on the IM Pod network.
+- Set `PreferDualStack` on Share Manager Services.
+
 ### longhorn/longhorn-instance-manager
 
-- Parse and validate daemon `--ip-family` at startup.
-- Initialize the SPDK server and hosted objects with that immutable family.
-- Keep control services reachable through their existing listener contract.
-- Do not add a family setter, per-instance create field, capability version, or
-  in-place family mutation.
+- Parse `--ip-family` at daemon startup, and give it to the SPDK server.
+- Keep the listeners and the V1 process port allocation.
 
 ### longhorn/longhorn-spdk-engine
 
-- Use process family for Engine backend address selection through
-  `GetIPForPodByNetworkAndFamily`.
-- Keep EngineFrontend NVMe/TCP export bound to the manager-supplied backend
-  `TargetAddress`/`TargetIP`.
-- Use local process-family Pod address only for disabled-frontend internal gRPC
-  fallback.
-- Preserve EngineFrontend persisted target addresses and construct recovered
-  frontends with the process family. Warn about explicit family conflicts
-  without adding a recovery rejection or deriving family from the record.
-- Pass the server family explicitly to Backup; retain Replica process-family
-  ownership for restore.
-- Do not extend deprecated V2 backing-image behavior.
-- Preserve V1 `PortArgs` and existing file, xattr, and Head metadata behavior.
+- Keep the family in the server, and give it to the constructors of engines,
+  replicas, shards, shard groups, and backups.
+- In `EngineFrontendCreate`, examine the target address against the server
+  family. Use the server family for the local fallback and callback
+  addresses.
+- Log a warning for a persisted engine frontend address of another family.
+- Format the NVMe-oF endpoint with `net.JoinHostPort`.
+- Keep SPDK backing images on the selection with no family.
 
-### longhorn/backing-image-manager and longhorn/go-common-libs
+### longhorn/longhorn-engine and longhorn/go-iscsi-helper
 
-- Implement the 13864 automatic BI address capability.
-- Use storage-first `lhnet1` resolution for internal Receive, Send, and transfer
-  paths; error when a present interface is unreadable or unusable.
-- Use primary `POD_IP` only when `lhnet1` is absent for automatic internal BI
-  resolution.
-- Keep `GetBackingImageDownloadAddress` on the manager HTTP-proxy path using
-  primary `POD_IP`, independently of storage selection and the preferred
-  data-engine setting.
-- Keep wildcard listeners and BIM/BIDS startup-family behavior; do not add a
-  per-operation BI family API.
+- Add the controller argument `--ip-family`, and set the CLI API version to 13.
+- Use the family for the portal of a new `tgt-blockdev` iSCSI login. Keep the
+  portal of an existing session.
 
-### longhorn/longhorn-manager
+### longhorn/backing-image-manager
 
-- Register and validate the Danger Zone setting and detached-volume gate.
-  The gate is in the data store Setting validation, so it applies on setting
-  creation, setting update, and customized default values.
-- Render the desired daemon argument in managed Instance Manager Pod specs.
-- Refresh observed `InstanceManager.status.ipFamily` from Pod arguments.
-- Compare the Pod argument with the desired setting in the check of the
-  Danger Zone settings.
-- Report a mismatch in the `SettingSynced` condition of the Instance Manager.
-- Do not change the meaning of the `Applied` status of the setting.
-- Use the empty status string for default selection; keep readiness and
-  endpoint/storage-network validation separate from observed configuration.
-- Reconcile family changes through the existing `handlePod` lifecycle and
-  preserve its live-instance and resource-safety checks.
-- Let BIM reconcile its own startup arguments without an Instance Manager
-  initialization or peer-consensus barrier.
-- Render the BIDS startup family when the BIDS Pod is created; do not delete
-  or restart a running BIDS Pod for a family change.
-- Keep backend, EngineFrontend, BI internal-transfer, and download-proxy
-  address roles separate, including `Status.IP` versus `Status.StorageIP`.
-- Gate explicit V1 engine create/live-upgrade `--ip-family` on engine CLI API 13;
-  reject unsupported explicit requests before their Instance Manager RPC.
-- Advertise V1 iSCSI endpoints on the IM Pod network: retain `Status.IP` at
-  `default`, resolve explicit families strictly from IM Pod IPs, and never use
-  `Status.StorageIP` for this frontend.
-- Reconcile Share Manager Services with `PreferDualStack` without changing
-  generic `DataStore.CreateService`.
+- Add `--ip-family` to the daemon and data source commands.
+- Use the family for the `Sync` receiver address and the volume export
+  receiver address. Resolve the `Sync` receiver address before the receiver
+  starts.
+- Keep `GetBackingImageDownloadAddress` on the primary Pod IP.
 
-The chart carries only the generated CRD schema for the runtime Setting and
-Instance Manager status. It adds no IP-family Helm value and does not change
-static control-plane Service templates.
+### longhorn/go-common-libs
+
+- Add `GetClusterNetworkIPByFamily`, which selects the Pod network address of
+  a family. It never returns a storage network address.
+
+### longhorn/longhorn (this repository)
+
+- Add `status.ipFamily` to the generated InstanceManager CRD in the chart and
+  in the manifests.
+- Add no Helm value, and do not change the static Service templates.
 
 ## Test Plan
 
-Tests must verify observable contracts, not merely flags. Run on a disposable
-cluster with dual-stack or single-stack networks as appropriate.
+Run the tests on a disposable cluster. A test must examine an observable
+contract, not only a flag.
 
-### Generic BI capability (issue 13864)
+### Setting and lifecycle
 
-1. With dual-stack `lhnet1`, run Receive and Send without a family and verify
-   storage-first selection of the first usable address in interface order.
-2. Make `lhnet1` present but unreadable or unusable and verify internal BI
-   resolution fails without primary-IP fallback.
-3. Remove `lhnet1`, provide valid primary `POD_IP`, and verify automatic
-   internal BI operations use it; invalid primary values fail.
-4. Run `PrepareDownload` and verify the manager HTTP proxy reaches the BI
-   endpoint through raw primary `POD_IP`, independently of storage selection or
-   the preferred family.
-5. Verify explicit family behavior by using separate BIM/BIDS startup families,
-   not independent per-operation BI request fields.
+1. Set a value that is not valid. Make sure that the validation rejects it.
+2. With an attached volume, change the setting. Make sure that admission
+   rejects it, and that the Pod UIDs and arguments do not change.
+3. Upgrade with an attached volume and a customized `ipv6` value in the
+   `longhorn-default-setting` ConfigMap. Make sure that the setting starts as
+   `default`.
+4. Detach all volumes, and set `ipv4`. Make sure that `SettingSynced` is
+   `False` with the setting name, then `True` after the Pod recreation.
+5. Make sure that `InstanceManager.status.ipFamily` is `ipv4`, and `""` after
+   a change back to `default`. A setting change alone must not change it.
+6. Make sure that the manager recreates each BIM Pod with the new argument.
+   Make sure that the new Pod reuses its BI copies.
+7. Start a BIDS transfer, then change the setting. Make sure that the manager
+   does not delete the BIDS Pod. Make sure that a new BIDS Pod has the new
+   argument.
 
-### Process family and lifecycle
+### V1 data engine
 
-1. Start an Instance Manager with empty, `ipv4`, and `ipv6` arguments and create
-   V1/V2 Engine, EngineFrontend, Replica, and Backup objects; verify each uses
-   the hosting process policy and no create request selects another family.
-2. Under `default`, provision three-replica V1 and V2 volumes, write distinct
-   data, detach and reattach, and verify exact readback.
-3. With attached volumes, attempt to change the setting and verify admission
-   rejects it; the setting, Pod UIDs, arguments, and workload family stay unchanged.
-   Also upgrade with attached volumes and a customized `ipv6` value in the
-   `longhorn-default-setting` ConfigMap; verify the setting starts as `default`.
-4. Detach all volumes, change the setting, and verify mismatched Pods are
-   recreated through the normal lifecycle. Verify status reflects the new Pod
-   arguments: `""` for default, or the explicit `ipv4`/`ipv6` value.
-5. Verify a live listener is never mutated in place and a newly created object
-   after recreation uses the new family.
-6. Verify explicit storage-network mismatch fails closed without opposite-family
-   or cluster-network fallback.
-7. After each explicit-family rollout, reattach the existing V1 and V2 volumes
-   and verify their pre-transition data exactly. Provision fresh V1, V2, and
-   V1 BI-backed volumes, write new data, and verify exact readback.
+1. For `default`, `ipv4`, and `ipv6`, attach a V1 volume with `tgt-blockdev`.
+   Make sure that the iSCSI session portal is the expected Pod address.
+2. Repeat with `tgt-iscsi`. Make sure that `engine.status.endpoint` has the
+   expected Pod address, with brackets for IPv6.
+3. Use an engine image with CLI API version 12. With `default`, create an
+   engine. Live upgrade a running engine from a CLI API version 13 image of
+   another commit to this image. Make sure that both pass.
+4. With `default` and CLI API version 13, create an engine and live upgrade
+   it. Make sure that the engine command has no `--ip-family`.
+5. Set an explicit family. Create an engine with the CLI API version 12 image.
+   Make sure that the create fails with the stated error.
+6. Set an explicit family. Live upgrade a running engine with CLI API version
+   13 to the CLI API version 12 image. Make sure that the upgrade fails with
+   the stated error.
+7. With CLI API version 13 and an explicit family, create an engine. Live
+   upgrade it to a CLI API version 13 image of another commit. Make sure that
+   the engine command has the expected `--ip-family`.
+8. Give the IM Pod network only IPv4 and the storage network IPv6. Set `ipv6`.
+   Make sure that `tgt-blockdev` and `tgt-iscsi` both fail as stated.
+9. Live upgrade an attached V1 volume. Make sure that the session portal does
+   not change.
+10. Make sure that the V1 engine and replica processes still listen on the
+    wildcard address with `PortArgs`.
+11. Make sure that the engine uses `status.storageIP` of the replicas.
 
-### Address roles and recovery
+### V2 data engine
 
-1. Verify an Engine backend target uses the process family on the authoritative
-   network.
-2. Verify a host-facing EngineFrontend exports the manager-supplied backend
-   target, not an independently selected local frontend address.
-3. Disable the frontend and verify only its internal gRPC fallback uses the
-   process-family Pod address.
-4. Restart a Replica and verify recovery uses the hosting process family and
-   existing physical state without writing family xattrs or Head metadata.
-5. Restart an EngineFrontend with a persisted target address from another
-   explicitly configured family; verify a warning and the unchanged recovery
-   path, rather than a new family-specific rejection.
-6. Verify Backup uses the server's configured family with or without a Replica;
-   verify restore retains its hosting Replica's process family.
+1. For `default`, `ipv4`, and `ipv6`, attach a V2 volume. Make sure that the
+   engine and replica addresses have the family on the storage network.
+2. With `ipv6` and the `nvmf` frontend, make sure that the endpoint has the
+   form `nvmf://[<address>]:<port>/<nqn>`. Connect an external initiator to
+   this endpoint.
+3. With `ipv6` and the `blockdev` frontend, make sure that the frontend
+   connects to the manager-supplied target address.
+4. Send `EngineFrontendCreate` with a target of the other family. Make sure
+   that the server returns `InvalidArgument`.
+5. Disable the frontend. Make sure that the frontend uses a local address of
+   the server family for its gRPC commands. Without such an address, make
+   sure that the create returns `Internal`.
+6. Set a family that the storage network does not have. Make sure that the
+   volume does not attach, and that no component uses an address of the other
+   family.
+7. Restart an IM Pod with a persisted engine frontend of another family. Make
+   sure that the server logs a warning and continues the recovery. Make sure
+   that the persisted record has no new field.
+8. Restart a replica. Make sure that its new address has the server family.
+9. Make sure that the replica xattrs and head metadata have no family.
+10. Create a backup and a restore with an explicit family. Make sure that the
+    backup address has the server family.
+11. Unit test: `NewBackup` with no replica uses the family that it gets.
 
-### Observed status and BI rollout
+### Backing images
 
-1. Verify `InstanceManager.status.ipFamily` reflects observed Pod arguments,
-   using `""` for default. Changing only the desired setting must not copy it
-   into status before the Pod arguments change.
-   With all volumes detached, change the setting. Verify that the
-   `SettingSynced` condition of the Instance Manager is `False` and that its
-   message names the setting. After the manager recreates the Pod, verify that
-   the condition is `True`.
-2. Verify BIM startup arguments follow the configured setting through its
-   existing Pod lifecycle, without an Instance Manager initialization or
-   peer-consensus barrier. Verify that a setting change does not delete a
-   running BIDS Pod, that the Pod keeps reporting the address of its startup
-   family, and that a BIDS Pod created after the change has the new family.
-3. Verify a deterministic BIDS download, BIM copies ready on all workers, and a
-   V1 BI-backed volume exposes exact embedded data. Verify BI download proxy
-   reachability separately through primary `POD_IP`.
-4. Verify existing BI CRs, UUIDs, file maps, and disk files are reused.
-5. Verify Share Manager selector/headless Services reconcile in place to
-   `PreferDualStack`, preserve UID and primary ClusterIP, and fall back safely
-   on single-stack clusters.
-6. Verify RWX NFS reachability remains controlled by the Service or
-   `endpoint-network-for-rwx-volume`, independently of backend family.
-7. Verify static control-plane Services and generic
-   `DataStore.CreateService` callers used by SystemRollout and system backup
-   restore remain unchanged.
-8. On dual-stack workers with opposite primary Pod ordering, verify `default`
-   preserves unspecified data-engine selection without forcing one observed
-   family; verify explicit `ipv4` and `ipv6` remain strict.
+1. For `default`, run a BI sync between two BIM Pods with a dual-stack
+   `lhnet1`. Make sure that the receiver address is on `lhnet1`.
+2. For an explicit family, make sure that the sync uses an address of that
+   family.
+3. Make `lhnet1` present but not usable. Make sure that `Sync` fails and does
+   not use `POD_IP`.
+4. Run `PrepareDownload`. Make sure that the manager proxy downloads the BI
+   through the primary Pod IP for each setting value.
+5. Attach a V1 volume with a BI. Make sure that the data in the BI is correct.
+
+### Services
+
+1. On a dual-stack cluster without `endpoint-network-for-rwx-volume`, mount
+   an RWX volume in a workload. Make sure that its Service has
+   `PreferDualStack` and two ClusterIPs.
+2. Upgrade while an RWX workload runs. Make sure that the Service gets
+   `PreferDualStack` and keeps its UID and primary ClusterIP.
+3. With `endpoint-network-for-rwx-volume`, make sure that the Service is
+   headless and has `PreferDualStack`. Make sure that the endpoint is the FQDN
+   and that the Endpoints address is on the configured network.
+4. On a single-stack cluster, make sure that the RWX volume works.
+5. Make sure that the static Services `longhorn-backend` and
+   `longhorn-frontend` do not change.
+
+### Data integrity
+
+1. Before and after each setting change, write data to V1 and V2 volumes.
+   Make sure that the data is correct after each attach.
+2. Use dual-stack nodes with a different order of Pod IPs. Make sure that
+   `default` keeps the selection of the current release. Make sure that an
+   explicit family selects the same family on each node.
 
 ## Risks and Limitations
 
-- A process restart is required to change family; this is intentionally gated by
-  volume detachment and can delay rollout.
-- Process family consistency does not prove endpoint reachability. Network
-  assignment, routing, CNI, and kube-proxy remain environmental requirements.
-- EngineFrontend host-facing reachability depends on the manager-supplied
-  backend target; it is not repaired by selecting a separate frontend address.
-- Internal BI storage resolution fails on a present unusable `lhnet1`, whereas
-  `PrepareDownload` intentionally uses primary `POD_IP`; these paths must not be
-  conflated.
-- `PreferDualStack` does not guarantee two Share Manager Service VIPs on
-  single-stack infrastructure; Kubernetes fallback preserves availability.
-- User-facing V2 BackingImage, Shard, and ShardGroup manager lifecycles remain
-  outside this enhancement.
+- A family change requires detached volumes and a Pod restart. This can delay
+  the rollout.
+- A correct family does not prove that an address is reachable. Routes, CNI,
+  and kube-proxy stay requirements of the environment.
+- The detached-volume gate does not stop an attach after the setting change.
+  If a workload attaches a volume before the manager recreates its IM Pod, it
+  does not recreate that Pod while it has a running instance. Then the V1 engine
+  argument and the `tgt-iscsi` endpoint use the setting family, and the
+  storage addresses use the old Pod family. To prevent this, follow the steps
+  in "Safe rollout".
+- `PreferDualStack` gives two ClusterIPs only to a selector Service on a
+  dual-stack cluster.
+- An IM Pod with an argument that the manager cannot parse, such as
+  `IPv6`, has an empty `status.ipFamily`. The consumers of this field then use
+  the selection with no family. The shard, shard group, and V2 backing image
+  paths read the Pod argument directly, and their selection returns an error.
+  "Failure Modes" shows how each caller handles it. Longhorn writes only
+  lower-case values.
+- Manager lifecycles for V2 backing images, shards, and shard groups stay out
+  of scope.
