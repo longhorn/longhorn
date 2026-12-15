@@ -27,8 +27,8 @@ Measured results for the design described here are in the companion report,
   high-performance replicated volumes and high-performance local volumes.
   - Support v1/v2 features that do not depend on synchronous replication:
     - Over-provisioning.
-    - Snapshots, backups, and restores.
-    - Encryption.
+    - Snapshots, backups, and restores (in a later phase).
+    - Encryption (in a later phase).
 
 ### Non-goals
 
@@ -49,12 +49,12 @@ Measured results for the design described here are in the companion report,
 ### Advantages over using standalone LVM storage providers
 
 - No mandatory manual LVM preparation. TopoLVM and OpenEBS LocalPV-LVM require administrators to create
-  volume groups in advance. Longhorn turns one or more empty disks into a volume group itself, and still
-  accepts administrator-created volume groups for any other layout.
-- Integrated backup and restore.
+  volume groups in advance. Longhorn turns one or more empty disks into a volume group itself; other
+  layouts come from stacking, such as mdraid or dm-crypt, below the registered block devices.
+- Integrated backup and restore, in a later phase.
   - TopoLVM and OpenEBS LocalPV-LVM do not offer backup and restore natively and rely on third-party tools
     such as Velero.
-- Out-of-the-box encryption.
+- Out-of-the-box encryption, in a later phase.
   - TopoLVM and OpenEBS LocalPV-LVM require administrator-created dm-crypt devices.
 - A single storage system and operational model.
   - Users do not need to deploy and manage Longhorn alongside a separate local-storage provider.
@@ -206,8 +206,8 @@ requires it to hold no replicas, and adding it again.
 Each local StorageClass may declare its mode through the `provisioningMode` parameter, which defaults to
 `thick` when omitted; for the other engines the parameter is not read. Each local Volume records the
 effective provisioning mode in the immutable `provisioningMode` spec field, which the volume admission
-webhook defaults to `thick`. For a local volume the field is authoritative for expansion, actual-size
-accounting, and snapshot validation, and its replicas are scheduled only onto `lvm` disks of the same
+webhook defaults to `thick`. For a local volume the field is authoritative for expansion and actual-size
+accounting, and its replicas are scheduled only onto `lvm` disks of the same
 mode. For v1 and v2 volumes the field stays empty: nothing schedules or validates on it, their CRs are
 byte-identical to pre-existing ones, and they keep scheduling onto any disk. Thick and thin local volumes
 can therefore coexist in one cluster, each on its own disks, while one VG only ever holds LVs of one mode.
@@ -217,14 +217,16 @@ the VG for metadata, metadata repair, and future metadata expansion, and uses th
 pool data. Deleting the disk deletes the thin pool with it, so the pool's lifecycle is the disk's and the
 instance manager never creates or removes pools while provisioning replicas.
 
-On a thin disk, disk status reports the pool's data capacity and usage as well as metadata fullness. On a
+On a thin disk, disk status reports the pool's data capacity and usage; surfacing the pool's metadata
+fullness is planned but not part of the first version. On a
 thick disk, disk status reports VG capacity and free extents. Thin disks respect Longhorn's global storage
 over-provisioning setting. Thick disks limit effective over-provisioning to 100%, regardless of a higher
 global value.
 
-For thick LVs, actual size equals the provisioned size. For thin LVs without snapshots, actual size is the
-physically allocated data. Thin volumes with snapshots require snapshot-aware accounting so that chunks
-shared by the head and snapshots are not counted more than once.
+For thick LVs, actual size equals the provisioned size. For thin LVs the first version does not report an
+actual size, because snapshot support changes how it must be computed: chunks shared by the head and its
+snapshots must not be counted more than once, so the snapshot-aware accounting lands together with the
+snapshot work.
 
 Supporting both modes inside one disk at once was considered and deliberately rejected, because every way of
 sharing one VG between thick LVs and a thin pool complicates capacity accounting. A fixed split, such as
@@ -321,9 +323,13 @@ when it is registered, so only devices backing registered VGs are ever visible t
 LVM normally delegates device-node management to udev and synchronizes through udev cookies, which would
 require the instance-manager pod to share the host IPC namespace. Because host IPC is invasive and may be
 blocked in security-restricted environments, udev integration is disabled entirely with
-`--config 'devices { external_device_info_source = "none" } activation { udev_sync = 0 udev_rules = 0 }'`.
+`--config 'devices { external_device_info_source = "none" } activation { udev_sync = 0 udev_rules = 0 monitoring = 0 } global { locking_dir = "/host/run/lock/lvm" }'`.
 LVM and device-mapper then work without udev, managing device nodes themselves and synchronously in the
-host-bound `/dev`.
+host-bound `/dev`. Monitoring is off so activating a pool or LV does not register it with dmeventd, which
+would run its policy commands with the container's configuration against host devices. LVM serializes
+metadata updates per volume group through file locks in `locking_dir`, and the pod's own `/run` is
+invisible to the host, so the locks live on the host's `/run`, where host-side LVM commands take the same
+locks instead of silently racing Longhorn's updates.
 
 ### Instance Manager Placement
 
@@ -351,15 +357,19 @@ from Linux block-device statistics for each LV and disk.
 
 ### Snapshots
 
-Snapshots use native LVM thin snapshots and are therefore available in thin provisioning mode. Snapshot
-creation is a metadata operation, and the source and snapshot share unchanged chunks until one of them is
-modified. Whether thick volumes should also support snapshots, through classic COW LVs, is still open.
+Snapshots arrive in a later phase; the first version rejects snapshot creation for local volumes in the
+admission webhook. They will use native LVM thin snapshots and are therefore available in thin provisioning
+mode. Snapshot creation is a metadata operation, and the source and snapshot share unchanged chunks until
+one of them is modified. Whether thick volumes should also support snapshots, through classic COW LVs, is
+still open.
 
 ### Backup and Restore
 
-The existing Longhorn backup control plane, recurring jobs, backup format, deduplication, compression,
-backup targets, retention, and garbage collection are reused. The local engine implements the engine-side
-operations required to read a snapshot, identify changed ranges, and write restored blocks to a new LV.
+Backup and restore arrive in a later phase, after snapshots; the first version rejects them in the
+admission webhooks. The existing Longhorn backup control plane, recurring jobs, backup format,
+deduplication, compression, backup targets, retention, and garbage collection are reused. The local engine
+implements the engine-side operations required to read a snapshot, identify changed ranges, and write
+restored blocks to a new LV.
 
 Changed blocks can be obtained from thin-pool metadata using `thin_delta`. Longhorn backup blocks use a
 fixed 2 MiB unit, so changed thin-pool chunks must be coalesced into aligned 2 MiB ranges. If efficient delta
@@ -372,8 +382,9 @@ backup.
 
 ### Encryption
 
-Encryption reuses Longhorn's CSI-layer LUKS/dm-crypt flow. The encrypted mapping sits above the LV, so
-the data path remains kernel-only.
+Encryption arrives in a later phase; until then the admission webhook rejects encrypted local volumes. It
+reuses Longhorn's CSI-layer LUKS/dm-crypt flow: the encrypted mapping sits above the LV, so the data path
+remains kernel-only.
 
 ### Test Plan
 
