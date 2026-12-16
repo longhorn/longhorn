@@ -114,10 +114,11 @@ workload.
   admission webhook defaults it to `thick` for `lvm` disks; for the other disk types the field stays empty
   and `thick` is rejected, so their stored objects do not change.
 - Add an immutable `provisioningMode` Volume spec field recording the effective provisioning mode. The
-  volume admission webhook defaults it to `thick` for local volumes; for v1 and v2 volumes the field stays
-  empty and nothing schedules or validates on it, so their CRs are untouched and managers that predate the
-  field cannot trip the immutability check during a rolling upgrade. Replicas of a local volume are
-  scheduled only onto disks of the same mode.
+  volume admission webhook defaults it to `thick` for local volumes; for v1 and v2 volumes the field
+  normally stays empty: the webhook rejects `thick`, which those engines cannot honor, tolerates `thin`
+  as informational since they allocate thin anyway, and nothing schedules on it, so existing CRs are
+  untouched and managers that predate the field cannot trip the immutability check during a rolling
+  upgrade. Replicas of a local volume are scheduled only onto disks of the same mode.
 - Add a `provisioningMode` StorageClass parameter.
 - Extend the node environment check to require the `dm_thin_pool` kernel module when the local data engine
   is enabled and the node has a thin `lvm` disk. No other host prerequisite is added.
@@ -208,9 +209,11 @@ Each local StorageClass may declare its mode through the `provisioningMode` para
 effective provisioning mode in the immutable `provisioningMode` spec field, which the volume admission
 webhook defaults to `thick`. For a local volume the field is authoritative for expansion and actual-size
 accounting, and its replicas are scheduled only onto `lvm` disks of the same
-mode. For v1 and v2 volumes the field stays empty: nothing schedules or validates on it, their CRs are
-byte-identical to pre-existing ones, and they keep scheduling onto any disk. Thick and thin local volumes
-can therefore coexist in one cluster, each on its own disks, while one VG only ever holds LVs of one mode.
+mode. For v1 and v2 volumes the field normally stays empty: the webhook rejects `thick`, which those
+engines cannot honor, while `thin` is tolerated as informational since they allocate thin anyway; nothing
+schedules on it, their CRs are byte-identical to pre-existing ones, and they keep scheduling onto any
+disk. Thick and thin local volumes can therefore coexist in one cluster, each on its own disks, while one
+VG only ever holds LVs of one mode.
 
 Creating a thin disk creates a thin pool named `longhorn-thin-pool` in its VG. The pool reserves 5 GiB of
 the VG for metadata, metadata repair, and future metadata expansion, and uses the remaining capacity for
