@@ -109,6 +109,8 @@ selection. It does not change the automatic selection for `default`.
 - CLI: command-line interface.
 - CNI: Container Network Interface.
 - CRD: custom resource definition.
+- EC: erasure coding. An EC volume is a V2 volume with the `erasureCoding`
+  data layout mode. Its data is on shards, and a shard group connects them.
 - FQDN: fully qualified domain name.
 - IM: Instance Manager.
 - NFS: Network File System.
@@ -210,6 +212,10 @@ condition only for a running Instance Manager with no running or starting
 instance. In other cases, the condition keeps its last value. The condition
 does not show that an address of the family is available.
 
+The check for a running or starting instance counts only engines, engine
+frontends, and replicas. It does not count shards and shard groups.
+"Synchronization and Pod recreation" gives the risk for EC volumes.
+
 ## Proposal
 
 ### Runtime setting contract
@@ -280,6 +286,25 @@ has no running or starting instance. The existing `handlePod` function then
 deletes the Pod and creates it again with the new argument. Its existing
 checks can stop the deletion. An example is the hugepage capacity check of a
 V2 Instance Manager.
+
+The check for a running or starting instance counts only the engines, engine
+frontends, and replicas in the Instance Manager status. It does not count
+shards and shard groups. Thus the manager can delete an IM Pod that runs the
+shard or shard group processes of an EC volume, and these processes stop.
+This also applies to a detached EC volume. Its shard group process continues
+to run after the detach. Thus the detached-volume gate does not prevent the
+deletion.
+
+Before you change the setting on a cluster with EC volumes, stop the workloads
+of the EC volumes. Then make sure that no Instance Manager has entries in
+`status.instanceShards` or `status.instanceShardGroups`. If entries stay, do
+not change the setting, because the change can stop these processes. If you
+cannot confirm that the Instance Manager status is current, do not change the
+setting.
+
+This check decreases the risk, but it does not remove it. The shard group
+controller can start a process again after the check. See
+longhorn/longhorn#<TBD> for the proposed fix in the manager.
 
 ### Backing Image Manager and Backing Image Data Source Pods
 
@@ -503,7 +528,7 @@ The detached-volume gate also applies when the manager creates the setting.
 On an upgrade, the `longhorn-default-setting` ConfigMap can hold a customized
 `ipv4` or `ipv6` value. If a volume is not detached, the manager does not
 apply this value. It logs a warning, and the setting starts as `default`. To
-apply the value, detach all volumes and change the setting.
+apply the value, follow the steps in "Safe rollout".
 
 ### V1 engine image compatibility
 
@@ -524,6 +549,9 @@ selection.
 
 ### Safe rollout
 
+On a cluster with EC volumes, step 2 does not stop the shard group processes.
+Before step 3, do the checks in "Synchronization and Pod recreation".
+
 1. Upgrade Longhorn and the engine images. Keep the setting at `default`.
 2. Detach all volumes.
 3. Set the setting to `ipv4` or `ipv6`.
@@ -542,7 +570,7 @@ request. The family changes only when the manager creates the Pod again.
 | Value that is not valid | The runtime validation rejects it. The manager does not apply it. |
 | Setting change while a volume is not detached | Admission rejects it. The setting, Pod arguments, and Pods do not change. |
 | Customized ConfigMap value while a volume is not detached | The manager logs a warning and does not apply the value. A new setting starts as `default`. |
-| IM Pod argument not equal to the setting | For a running IM with no running or starting instance: `SettingSynced` is `False`, and `handlePod` recreates the Pod. Its existing checks can defer the deletion. For other IMs: no comparison; the condition keeps its last value. |
+| IM Pod argument not equal to the setting | For a running IM with no running or starting instance: `SettingSynced` is `False`, and `handlePod` recreates the Pod. Its existing checks can defer the deletion. For other IMs: no comparison; the condition keeps its last value. The check counts engines, engine frontends, and replicas, but not shards and shard groups. The manager can thus recreate an IM Pod that runs only EC processes. This also applies after the EC volume detaches. |
 | BIM Pod argument not equal to the setting | The controller sets the BIM state to `error` and starts the restart path. If the Pod deletion fails, the controller returns the error and does not write the state. |
 | Running BIDS Pod after a setting change | No change. The Pod keeps its family until it finishes. |
 | No IM Pod address of the explicit family | `InstanceManager.status.ip` is the primary Pod IP. The manager logs a warning when the IM becomes running or its address changes. |
@@ -763,11 +791,11 @@ contract, not only a flag.
 - A correct family does not prove that an address is reachable. Routes, CNI,
   and kube-proxy stay requirements of the environment.
 - The detached-volume gate does not stop an attach after the setting change.
-  If a workload attaches a volume before the manager recreates its IM Pod, it
-  does not recreate that Pod while it has a running instance. Then the V1 engine
-  argument and the `tgt-iscsi` endpoint use the setting family, and the
-  storage addresses use the old Pod family. To prevent this, follow the steps
-  in "Safe rollout".
+  A workload can attach a volume before the manager recreates its IM Pod. The
+  manager does not recreate a Pod while an engine, engine frontend, or replica
+  on it is running or starting. Then the V1 engine argument and the
+  `tgt-iscsi` endpoint use the setting family, and the storage addresses use
+  the old Pod family. To prevent this, follow the steps in "Safe rollout".
 - `PreferDualStack` gives two ClusterIPs only to a selector Service on a
   dual-stack cluster.
 - An IM Pod with an argument that the manager cannot parse, such as
