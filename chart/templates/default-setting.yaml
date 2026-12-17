@@ -92,6 +92,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.systemManagedCSIComponentsResourceLimits) }}
     system-managed-csi-components-resource-limits: {{ .Values.defaultSettings.systemManagedCSIComponentsResourceLimits | quote }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.systemManagedNodeComponentsResourceRequirements) }}
+    system-managed-node-components-resource-requirements: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.systemManagedNodeComponentsResourceRequirements }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.priorityClass) }}
     priority-class: {{ .Values.defaultSettings.priorityClass | quote }}
     {{- end }}
@@ -307,6 +310,9 @@ data:
     {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.dataEngineIobufSmallPoolSize) }}
     data-engine-iobuf-small-pool-size: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.dataEngineIobufSmallPoolSize }}
+    {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.dataEngineSPDKStartupOptions) }}
+    data-engine-spdk-startup-options: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.dataEngineSPDKStartupOptions }}
     {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.replicaRebuildingBandwidthLimit) }}
     replica-rebuilding-bandwidth-limit: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.replicaRebuildingBandwidthLimit }}
