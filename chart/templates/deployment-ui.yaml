@@ -1,3 +1,5 @@
+{{- /* Keep the UI enabled when an upgrade reuses values from before this option existed. */ -}}
+{{- if ne .Values.longhornUI.enabled false }}
 {{- if .Values.openshift.enabled }}
 {{- if .Values.openshift.ui.route }}
 # https://github.com/openshift/oauth-proxy/blob/master/contrib/sidecar.yaml
@@ -214,3 +216,4 @@ spec:
     {{- else }}
     nodePort: null
     {{- end }}
+{{- end }}

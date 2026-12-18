@@ -1,4 +1,4 @@
-{{- if .Values.httproute.enabled -}}
+{{- if and (ne .Values.longhornUI.enabled false) .Values.httproute.enabled -}}
   {{- $filters := .Values.httproute.filters -}}
   {{- if $filters }}
     {{- if not (kindIs "slice" $filters) }}
