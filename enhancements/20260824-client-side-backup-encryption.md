@@ -4,7 +4,7 @@
 
 Longhorn can encrypt a volume inside the cluster, but it cannot encrypt only the backup of that volume. Users who trust their cluster but not their backup destination currently have to enable in-cluster volume encryption just to protect remote backup data, which costs CPU on the data path and changes the volume lifecycle.
 
-This enhancement adds client-side backup encryption: Longhorn encrypts backup data locally, after compression and before handing it to the backup store, so the backup target only ever receives ciphertext. It is configured independently of volume encryption, applies to every backup target the `backupstore` package supports (S3, NFS, CIFS, and Azure Blob / azblob), and uses a Kubernetes Secret as the key source.
+This enhancement adds client-side backup encryption: Longhorn encrypts volume backup block payloads locally, after compression and before handing them to the backup store, so the backup target receives ciphertext for those blocks. Backup metadata stays in plaintext. It is configured independently of volume encryption, applies to every backup target the `backupstore` package supports (S3, NFS, CIFS, and Azure Blob / azblob), and uses a Kubernetes Secret as the key source.
 
 The configuration model has two levels. `Volume.Spec.BackupEncryptionSecret` takes precedence over the global `backup-encryption-secret` setting, and if neither is set, backups are created exactly as they are today.
 
@@ -35,6 +35,7 @@ The configuration model has two levels. `Volume.Spec.BackupEncryptionSecret` tak
 - External KMS integration. The design keeps room for it, but the first version only reads Kubernetes Secrets.
 - Changing in-cluster volume encryption in any way.
 - Encrypting, migrating, or re-encrypting backups that already exist.
+- Encrypting backup backing images and system backups. Those paths stay on the existing plaintext write and restore flow.
 - Online key rotation of already-written encrypted backup data.
 - Recovering an encrypted backup whose key has been lost.
 - Hiding backup paths, object names, file names, object sizes, or timestamps. Backup metadata (`volume.cfg`, `backup_*.cfg`) stays in plaintext so that backup synchronization can work without the encryption key.
@@ -63,17 +64,17 @@ Key material uses envelope encryption. The referenced Kubernetes Secret holds a 
 
 An administrator wants all backups leaving the cluster to be encrypted. Today the only option is to enable volume encryption on every volume, which encrypts in-cluster data they did not need to encrypt and cannot be turned on for existing volumes.
 
-After this enhancement they create one Secret, set `backup-encryption-secret` to its name, and every subsequent backup of every volume is encrypted. Volumes themselves are untouched.
+After this enhancement they create one Secret and set `backup-encryption-secret` to its name. Every volume that has no backup history yet is encrypted from its first backup onward. A volume that already has unencrypted backups stays unencrypted. Volumes themselves are untouched.
 
 #### Story 2 - Encrypt backups for one volume only
 
 A user has one volume holding regulated data among many that do not. Today there is no way to encrypt just that volume's backups without encrypting the volume itself.
 
-After this enhancement they leave the global setting empty and set `backupEncryptionSecret` on that one volume (or on its StorageClass). Its backups are encrypted; every other volume keeps its current behavior.
+After this enhancement they leave the global setting empty and set `backupEncryptionSecret` on that one volume (or on its StorageClass). If that volume has no backup history yet, its backups are encrypted. A volume that already has unencrypted backups stays unencrypted. Every other volume keeps its current behavior.
 
 #### Story 3 - Use a different key for one volume
 
-An administrator has a global key but needs one tenant's backups encrypted under a key that tenant controls. They set `backupEncryptionSecret` on that volume, and the volume-level Secret wins over the global setting.
+An administrator has a global key but needs one tenant's backups encrypted under a key that tenant controls. They set `backupEncryptionSecret` on that volume before its first backup, and the volume-level Secret wins over the global setting. Once the chain is established, the recorded Secret cannot be changed.
 
 #### Story 4 - Restore into a new cluster after losing the original
 
@@ -160,9 +161,9 @@ Restore requires no extra user input. Longhorn reads the required Secret name fr
 
 #### 6. Change the encryption key
 
-Changing the configured Secret affects future backups only. Backups already in the target still require the key they were written with, so the old Secret must be kept as long as those backups exist.
+The encryption state of a backup chain is fixed by its first backup. An established encrypted chain keeps the Secret recorded in `volume.cfg`. A backup whose resolved Secret is different, or empty, is rejected. An established unencrypted chain stays unencrypted.
 
-Overwriting the key material inside an existing Secret, while keeping its name, makes every backup written with the previous key unrestorable. Longhorn detects this rather than silently corrupting data, because the encryption metadata includes a key fingerprint (see [Encryption and incremental backups](#encryption-and-incremental-backups)). Documentation will recommend creating a new Secret name when rotating keys.
+Overwriting the key material inside an existing Secret, while keeping its name, makes every backup written with the previous key unrestorable. Longhorn detects this rather than silently corrupting data, because the encryption metadata includes a key fingerprint (see [Encryption and incremental backups](#encryption-and-incremental-backups)). Documentation will recommend creating a new Secret name only for a volume that has no backup history yet. The old Secret must be kept as long as backups written with it still exist.
 
 ### API changes
 
@@ -180,6 +181,7 @@ SettingDefinitionBackupEncryptionSecret = SettingDefinition{
 		"32-byte key, base64-encoded, under the `LONGHORN_BACKUP_ENCRYPTION_KEY` field.\n\n" +
 		"An empty value disables client-side backup encryption by default. " +
 		"`Volume.Spec.BackupEncryptionSecret` overrides this setting for an individual volume.\n\n" +
+		"A volume's backup encryption state is fixed by its first backup and does not change afterwards.\n\n" +
 		"Losing the key permanently prevents restoring backups encrypted with it.",
 	Category:           SettingCategoryBackup,
 	Type:               SettingTypeString,
@@ -207,7 +209,7 @@ type VolumeSpec struct {
 }
 ```
 
-The field is mutable, since it only affects backups created after the change. It is not added to `VolumeStatus`; the effective value is computed on demand for the API and UI.
+The field can be updated. It affects only a volume whose backup chain is not established yet. Once the chain is established as encrypted, a resolved Secret that differs from the recorded Secret is rejected. Once the chain is established as unencrypted, later backups stay unencrypted. The field is not added to `VolumeStatus`. The API reports the intended Secret from the volume field and the global setting as `effectiveBackupEncryptionSecret`, with source `volume` or `global`. That value is the configuration intent. The backup itself still follows the established chain state.
 
 #### Backup CRD
 
@@ -237,18 +239,36 @@ type BackupStatus struct {
 
 `BackupStatus.BackupEncryptionSecret` is populated from the backup target during synchronization rather than copied from `BackupSpec`, so that a backup created by another cluster reports the Secret it actually needs.
 
+#### BackupVolume CRD
+
+`k8s/pkg/apis/longhorn/v1beta2/backupvolume.go`:
+
+```go
+type BackupVolumeStatus struct {
+	...
+	// BackupEncryptionSecret is the Secret name recorded in volume.cfg for this backup chain.
+	// Empty means the chain is unencrypted.
+	// +optional
+	BackupEncryptionSecret string `json:"backupEncryptionSecret,omitempty"`
+}
+```
+
+`BackupVolume.Status.BackupEncryptionSecret` is copied from the backup target during backup volume synchronization.
+
 #### CSI StorageClass parameter
 
 `csi/util.go` already translates StorageClass parameters into volume fields for `encrypted`, `backupTargetName`, and `backupBlockSize`. A `backupEncryptionSecret` parameter is added the same way, so PVC users can reach the field.
 
 #### Longhorn REST API
 
-`api/model.go` gains `backupEncryptionSecret` on the volume resource, plus a read-only `effectiveBackupEncryptionSecret` and its source (`volume` or `global`) so the UI can show what will actually be used. The backup resource gains `backupEncryptionSecret`. No endpoint ever returns Secret contents.
+`api/model.go` gains `backupEncryptionSecret` on the volume resource, plus a read-only `effectiveBackupEncryptionSecret` and its source (`volume` or `global`). Those two fields report the intended Secret from the current volume and global configuration. They do not replace the Secret recorded on an established backup chain. The backup resource and the backup volume resource gain `backupEncryptionSecret`. No endpoint ever returns Secret contents.
 
 #### UI
 
+The current implementation exposes the fields above through the manager API and does not change the Longhorn UI. The intended UI, once added, is:
+
 - Settings: a "Backup Encryption Secret" text field under the Backup category, with a warning that losing the key makes backups unrestorable.
-- Volume create and volume detail: a "Backup Encryption Secret" field, showing the effective value and its source when the volume's own field is empty.
+- Volume create and volume detail: a "Backup Encryption Secret" field, showing the intended value and its source when the volume's own field is empty.
 - Backup list and backup detail: an indication that a backup is encrypted and which Secret name it needs.
 - A visible warning when a backup's required Secret is missing from the cluster.
 
@@ -272,32 +292,29 @@ Encryption sits above `BackupStoreDriver` and below the backup logic, so no driv
          S3     NFS   CIFS   AZBlob
 ```
 
-In `backupstore`, block upload today is:
+In `backupstore`, block upload computes the plaintext checksum first. If that block file already exists, the block is reused and is not uploaded again. A new block is compressed, then encrypted when the volume's chain is encrypted, then written:
 
 ```go
-rs, err := util.CompressData(deltaBackup.CompressionMethod, block)
-...
-err = bsDriver.Write(blkFile, rs)
-```
-
-The encryption layer is a sibling of `util.CompressData` with the same shape, inserted between compression and `Write`:
-
-```go
+checksum := util.GetChecksum(block)
+blkFile := getBlockFilePath(volume.Name, checksum)
+if bsDriver.FileExists(blkFile) {
+	// The plaintext checksum is already stored. Do not upload the block again.
+	return nil
+}
 rs, err := util.CompressData(deltaBackup.CompressionMethod, block)
 if err != nil {
 	return err
 }
-if deltaBackup.Encryption != nil {
-	rs, err = deltaBackup.Encryption.EncryptData(rs)
+if deltaBackup.cipher != nil {
+	rs, err = deltaBackup.cipher.encrypt(rs)
 	if err != nil {
 		return err
 	}
 }
-...
 err = bsDriver.Write(blkFile, rs)
 ```
 
-Restore inserts the matching `DecryptData` before `util.DecompressAndVerifyWithFallback`.
+Restore decrypts the block and then calls `util.DecompressAndVerifyWithFallback`. The checksum in the file name is the checksum of the plaintext block, so verification still happens after decryption.
 
 #### Streaming and the driver interface
 
@@ -311,7 +328,7 @@ Write(dst string, rs io.ReadSeeker) error
 
 For block data this does not matter: a block is 2 MiB or 16 MiB, `CompressData` already buffers it in memory and returns a `bytes.Reader`, so encryption can do the same and stay in memory.
 
-For the whole-file paths (`singlefile.go`, used by backing image and system backup) the payload can be large. Those encrypt into a temporary file and then call `Write` or `Upload`, which is the approach agreed in review. Temporary files hold ciphertext only; no plaintext backup payload is written to local disk.
+Backup backing images and system backups are outside this change. `CreateBackingImageBackup` still writes backing-image blocks in plaintext. `singlefile.go` has no caller in the volume backup path.
 
 #### Key hierarchy
 
@@ -330,7 +347,7 @@ Kubernetes Secret
 - The DEK is wrapped with AES-256-GCM under the KEK. Only the wrapped DEK is persisted.
 - The plaintext DEK exists only in memory.
 
-One DEK per backup volume rather than one per object is deliberate: a per-object DEK would give every block a distinct key, so identical plaintext blocks would produce different ciphertext and incremental block reuse would stop working entirely.
+One DEK per backup volume rather than one per object keeps a single `encryption/key.json` for the chain. Block reuse does not depend on ciphertext equality. DARE uses a fresh random nonce for every block, so the same plaintext encrypts to different ciphertext each time. The block file name is the plaintext checksum, and a later backup reuses the block when that file already exists.
 
 #### Encryption algorithm
 
@@ -396,35 +413,41 @@ Encryption is never enabled retroactively. A volume's encryption state is decide
 
 Two cases follow:
 
-- A volume that already has a backup history in the target, including every volume backed up before this feature, keeps its current state. Configuring an encryption Secret, globally or on the volume, does not encrypt its existing backups and does not switch its future incremental backups to encrypted; those backups continue exactly as before.
+- A volume that already has a backup history in the target, including every volume backed up before this feature, keeps its current state. Configuring an encryption Secret, globally or on the volume, does not encrypt its existing backups and does not switch its future backups to encrypted.
 - A volume with no backups yet adopts the resolved Secret on its first backup: encrypted from then on if a Secret is configured, unencrypted from then on if not.
 
-When a backup is requested, Longhorn reads the volume's recorded encryption state from `volume.cfg` in the target and reconciles it with the resolved Secret:
+When a backup is requested through the manager, Longhorn reads the established state from the completed Backup CRs synchronized from the target:
 
-- If the volume is already established as unencrypted, the backup is unencrypted regardless of the current setting.
-- If the volume is already established as encrypted, the backup must use the same Secret; a configuration that resolves to a different or empty Secret is rejected with a clear error rather than mixing states.
-- If the volume has no recorded state, the resolved Secret establishes it and is written to `volume.cfg`.
+- If the volume is already established as unencrypted, the manager creates the backup unencrypted, even if a Secret is now configured. The backup is not failed.
+- If the volume is already established as encrypted, the resolved Secret must be the same Secret. A different or empty Secret is rejected.
+- If the volume has no completed backup, the resolved Secret is written to `Backup.Spec.BackupEncryptionSecret`.
+
+`backupstore` then checks `volume.cfg` and the `blocks/` directory:
+
+- If `volume.cfg` records an encrypted chain, the request must use the same Secret. Otherwise the backup fails with `backup encryption secret for volume "V" cannot change from "X"`.
+- If the volume already has a backup or any block, and `volume.cfg` does not record encryption, an encryption request fails with `backup encryption secret for volume "V" cannot change from unencrypted`. An unencrypted request continues.
+- If the volume has no backup and no blocks, the request establishes the state. An encrypted first backup writes `encryption/key.json` and records the Secret in `volume.cfg` before any block is written.
 
 To encrypt data that currently lives on an unencrypted volume, a user creates a new volume (for example by restoring or cloning into it) and backs that volume up with encryption configured. This matches in-cluster volume encryption, which also cannot be turned on for a pre-existing volume.
 
 #### Getting the key to the code that encrypts
 
-`longhorn-engine` and the instance manager have no RBAC to read Kubernetes Secrets, and should not get it. `longhorn-manager` resolves and reads the Secret, then passes the key to the backup process the same way the volume-encryption passphrase is already passed: as an environment variable, not as a command-line argument, so it cannot be read from `/proc/<pid>/cmdline` or a process listing.
+`longhorn-engine` and the instance manager have no RBAC to read Kubernetes Secrets, and should not get it. `longhorn-manager` resolves and reads the Secret, then copies the Secret name and key into the request credential for that backup or restore. The shared backup-target credential is not modified, and the key is not stored in the manager process environment. For a proxied engine request, the instance manager receives those two entries for that request only and does not export them into the process environment. The engine CLI can still read `LONGHORN_BACKUP_ENCRYPTION_SECRET` and `LONGHORN_BACKUP_ENCRYPTION_KEY` from its own process environment and copy them into the request credential.
 
-- `longhorn-manager`: resolve the Secret, validate it, read it, pass the key to the backup process, populate `Backup.Spec.BackupEncryptionSecret`, surface sanitized errors, synchronize encryption metadata into `BackupStatus`.
-- `longhorn-engine` and the backup process: receive the key, generate and wrap DEKs, encrypt and authenticate data, write and read encryption metadata, keep incremental block reuse within a volume's backups.
+- `longhorn-manager`: resolve the Secret, validate it, read it, pass the key in the request credential, populate `Backup.Spec.BackupEncryptionSecret`, surface sanitized errors, synchronize encryption metadata into `BackupStatus` and `BackupVolume.Status`.
+- `longhorn-engine`, `longhorn-spdk-engine`, and the backup process: receive the key from the request credential, generate and wrap DEKs, encrypt and authenticate data, write and read encryption metadata, keep incremental block reuse within a volume's backups.
 - `backupstore`: hold the encryption layer above `BackupStoreDriver` and keep block deletion encryption-aware.
 
 #### Backup flow
 
 1. Resolve the intended Secret: read `Volume.Spec.BackupEncryptionSecret`; if empty, read the `backup-encryption-secret` setting.
-2. Reconcile with the volume's established state recorded in `volume.cfg`. If the volume is already established, its recorded state wins and a differing intended Secret is rejected (see [Failure handling](#failure-handling)); if the volume has no recorded state, the intended Secret establishes it.
+2. Reconcile with the volume's established state. An established unencrypted chain stays unencrypted. An established encrypted chain must use the same Secret, and a different Secret is rejected. If the volume has no history, the intended Secret establishes it.
 3. Write the effective Secret to `Backup.Spec.BackupEncryptionSecret`.
 4. If it is empty, take the existing unencrypted path and stop here.
 5. Load the Secret and validate that `LONGHORN_BACKUP_ENCRYPTION_KEY` decodes to 32 bytes. Fail the backup if not.
 6. Compute `keyFingerprint`.
 7. If `encryption/key.json` exists, unwrap the existing DEK. Otherwise generate a DEK, wrap it, write the file, and record the volume's encryption state in `volume.cfg`.
-8. Back up as usual, with encryption between compression and `Write`; encrypted blocks are written to the volume's regular `blocks/` directory.
+8. Back up as usual. The block file name is the plaintext checksum. If that file already exists, the block is reused. Otherwise the block is compressed, encrypted when the chain is encrypted, and written to the volume's regular `blocks/` directory.
 9. Write the `encryption` field into `backup_<name>.cfg`.
 
 #### Restore flow
@@ -439,7 +462,7 @@ Restore decides from metadata, never from current configuration.
 
 If the key is wrong or the ciphertext was modified, restore fails. Longhorn never retries an encrypted backup as plaintext.
 
-The same applies to every read path, not just volume restore: backup synchronization, `Inspect`, `List`, DR volume incremental restore, and backing image and system backup restore.
+The same decision applies to volume restore, backup synchronization, `Inspect`, `List`, and DR volume incremental restore. Backup backing image restore stays on the existing plaintext path.
 
 #### Backup synchronization
 
@@ -454,6 +477,7 @@ Client-side encryption fails closed. Longhorn never downgrades to an unencrypted
 | Secret named in the configuration does not exist | backup does not start: `backup encryption secret "X" was not found` |
 | Secret exists but the key is missing, malformed, or the wrong length | backup does not start: `invalid backup encryption key in secret "X"` |
 | Volume already established with one Secret, backed up with a different or empty Secret | backup does not start: `backup encryption secret for volume "V" cannot change from "X"` |
+| Volume already established as unencrypted, and backupstore is asked to encrypt it | backup does not start: `backup encryption secret for volume "V" cannot change from unencrypted` |
 | Secret for an encrypted backup is missing at restore | restore fails: `required backup encryption secret "X" is unavailable` |
 | Key material no longer matches the recorded fingerprint | restore fails: `backup encryption key in secret "X" does not match the key used for this backup` |
 | Ciphertext or authenticated metadata was modified | restore fails: `failed to decrypt backup: authentication failed` |
@@ -475,11 +499,11 @@ The feature does not hide backup paths, object or file names, object sizes, time
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| The Secret is lost | Backups encrypted with it can never be restored. Longhorn cannot reconstruct the key. | Warn in the UI and document preserving encryption Secrets as part of the disaster-recovery procedure. |
+| The Secret is lost | Backups encrypted with it can never be restored. Longhorn cannot reconstruct the key. | Document preserving encryption Secrets as part of the disaster-recovery procedure. The setting description already warns that losing the key makes backups unrestorable. |
 | The key inside an existing Secret is replaced | Backups written with the previous key can no longer be restored. | `keyFingerprint` detects it and produces a clear error rather than a corrupt restore. Documentation recommends a new Secret name per key. |
 | An encrypted block and an unencrypted block share a checksum | Restore could read the wrong bytes. | Blocks are stored per volume and a volume's backups are uniformly encrypted or not, so the two states never share a block namespace. |
-| Changing the global setting | Only volumes whose backups have not started yet are affected; existing encrypted and unencrypted backups keep their state. | Document it; surface the effective Secret and its source in the UI so the effect is visible before the change. |
-| The driver interface cannot consume a streaming reader | Memory or temp-space pressure on large payloads. | In-memory for block-sized data, encrypted temp files for whole-file paths. |
+| Changing the global setting | Only volumes whose backups have not started yet are affected. An established unencrypted chain stays unencrypted through the manager. An established encrypted chain rejects a different Secret. A direct backupstore request that asks to encrypt an established unencrypted chain is rejected. | Document it; surface the intended Secret and its source in the API so the configuration is visible before the change. |
+| The driver interface cannot consume a streaming reader | Memory pressure on large payloads. | Volume backup blocks are encrypted in memory. Backup backing images and system backups are outside this change. |
 | A future format change makes existing encrypted backups unreadable | Data loss. | `formatVersion` in the metadata, treated as a persistent compatibility contract, with an explicit unsupported-version error. |
 
 ### Test plan
@@ -488,15 +512,15 @@ The feature does not hide backup paths, object or file names, object sizes, time
 
 Secret resolution: the four combinations in the [resolution table](#4-effective-secret-resolution).
 
-CRD and API: both new fields serialize and round-trip; empty values are valid; existing CRs stay valid; `Backup.Spec.BackupEncryptionSecret` is immutable; the StorageClass parameter reaches `VolumeSpec`; Secret contents never appear in a CR or an API response.
+CRD and API: the new fields serialize and round-trip; empty values are valid; existing CRs stay valid; `Backup.Spec.BackupEncryptionSecret` is immutable; the StorageClass parameter reaches `VolumeSpec`; `BackupVolume.Status.BackupEncryptionSecret` is populated from the backup target; Secret contents never appear in a CR or an API response.
 
-Encryption: round-trip for zero-length, small, block-sized, and multi-block input; ciphertext does not contain the plaintext; two encryptions of the same plaintext under the same DEK are byte-identical, so dedup holds; modified, reordered, and truncated ciphertext all fail authentication; a wrong key fails; an invalid wrapped DEK fails; modifying any authenticated metadata field fails the unwrap; an unsupported `formatVersion` or `algorithm` fails.
+Encryption: round-trip for small, block-sized, and multi-block input; an empty block is refused; ciphertext does not contain the plaintext; two encryptions of the same plaintext under the same DEK are not byte-identical, because DARE uses a fresh nonce; both ciphertexts decrypt to the original plaintext; the block file name is the plaintext checksum, so a second backup of an unchanged block reuses the existing file; modified, reordered, and truncated ciphertext all fail authentication; a wrong key fails; an invalid wrapped DEK fails; modifying any authenticated metadata field fails the unwrap; an unsupported `formatVersion` or `algorithm` fails.
 
 Block reuse and deletion: within a volume, blocks are uniformly encrypted or unencrypted, so a checksum never maps to both an encrypted and an unencrypted block; deleting a backup does not remove a block still referenced by another backup of the same volume.
 
 Secret handling: a valid Secret works; a missing Secret, a missing field, a malformed value, and a wrong key length each fail with the documented message; no error string or log line contains key material.
 
-`backupstore` integration, exercised through the generic abstraction rather than per driver: with encryption off, write and read behave as today; with encryption on, what lands in the target is ciphertext and the read path returns the original bytes. Covering `Read`, `Write`, `Upload`, `Download`, `List`, deletion, retry, and the encrypted-temp-file path.
+`backupstore` integration, exercised through the generic abstraction rather than per driver: with encryption off, write and read behave as today; with encryption on, what lands in the target is ciphertext and the read path returns the original bytes. Covering `Read`, `Write`, `List`, deletion, and retry. An established unencrypted volume rejects an encryption request. An established encrypted volume rejects a different Secret.
 
 #### Integration and E2E tests
 
@@ -510,9 +534,9 @@ Secret handling: a valid Secret works; a missing Secret, a missing field, a malf
 8. Replaced key material: fails with the fingerprint-mismatch error, no plaintext fallback.
 9. Corrupted ciphertext in the target: authenticated decryption detects it.
 10. Disaster recovery: encrypted backups from cluster A are synchronized and restored in cluster B after recreating the Secret.
-11. Upgrade: an unencrypted backup taken before the upgrade is still listed and restorable afterwards, and an encrypted backup can then be created and restored.
+11. Upgrade: an unencrypted backup taken before the upgrade is still listed and restorable afterwards. That volume's later backups stay unencrypted. A volume with no backup history can then create and restore an encrypted backup.
 12. Deletion: deleting an encrypted backup removes its blocks without affecting other backups of the same volume.
-13. Per target, for S3, NFS, CIFS, and Azure Blob (azblob): encrypted backup, restore, incremental backup, synchronization, deletion, and the streaming or temp-file path that target exercises.
+13. Per target, for S3, NFS, CIFS, and Azure Blob (azblob): encrypted backup, restore, incremental backup, synchronization, and deletion. Volume blocks are encrypted in memory before `Write`.
 
 #### Security verification
 
@@ -524,7 +548,7 @@ Compare encrypted against unencrypted backup and restore on S3, NFS, CIFS, and A
 
 ### Upgrade strategy
 
-Upgrading adds the `backup-encryption-secret` setting with an empty default, adds `Volume.Spec.BackupEncryptionSecret`, adds `Backup.Spec.BackupEncryptionSecret` and `Backup.Status.BackupEncryptionSecret`, and regenerates CRDs, clients, and deepcopy functions.
+Upgrading adds the `backup-encryption-secret` setting with an empty default, adds `Volume.Spec.BackupEncryptionSecret`, adds `Backup.Spec.BackupEncryptionSecret` and `Backup.Status.BackupEncryptionSecret`, adds `BackupVolume.Status.BackupEncryptionSecret`, and regenerates CRDs, clients, and deepcopy functions.
 
 Nothing is enabled by default and no backup data is rewritten. Existing volumes have an empty field, existing backups have no `encryption` metadata and are treated as unencrypted, and existing behavior is unchanged until an administrator sets a Secret.
 
