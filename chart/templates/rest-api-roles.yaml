@@ -1,0 +1,86 @@
+# The ClusterRoles of the Longhorn REST API. Generated from shippedRoles in
+# api/auth_roles.go of longhorn/longhorn-manager. Do not edit.
+# Regenerate: UPDATE_API_PERMISSIONS=1 go test ./api -run TestAuthShippedRolesChartTemplateIsUpToDate
+# The workflow create-crd-update-pr-in-longhorn-repo.yml of
+# longhorn/longhorn-manager copies this file into chart/templates/ of
+# longhorn/longhorn. It is a Helm template, and kubectl apply cannot use it.
+#
+# The roles grant access to the Longhorn REST API when
+# longhornManager.apiAuthMode is "audit" or "enforced". Nothing is bound to
+# them here, and they are not aggregated into the built-in view, edit, or
+# admin roles. api/permissions.md of longhorn/longhorn-manager tells what each
+# endpoint asks of its caller.
+#
+# longhorn-view
+#
+# Reads everything the API serves: every `read` and `read through POST`
+# endpoint, websocket streams included. A RoleBinding in the Longhorn namespace
+# is enough.
+#
+# - It can download the content of every backing image:
+#   `GET /v1/backingimages/{name}/download` asks for `get backingimages` only.
+# - It cannot download a support bundle, which also asks for `delete`. It can
+#   list the support bundles and read their state.
+# - It cannot read Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: longhorn-view
+  labels: {{- include "longhorn.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["longhorn.io"]
+  resources: ["backingimages", "backupbackingimages", "backups", "backuptargets", "backupvolumes", "engineimages", "instancemanagers", "nodes", "orphans", "recurringjobs", "settings", "shardgroups", "shards", "snapshotgroups", "snapshots", "supportbundles", "systembackups", "systemrestores", "volumeattachments", "volumes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list", "watch"]
+---
+# longhorn-edit
+#
+# May call every endpoint. **This role is equivalent to cluster administration.**
+# Its holder can change the settings that drive privileged pods, turn any host
+# path into a disk, run a chosen image privileged on every node, restore
+# cluster-scoped objects from a backup, and collect support bundles. Bind it
+# only to identities you would also make cluster administrators.
+#
+# - A RoleBinding in the Longhorn namespace covers every check on a Longhorn
+#   object, and the Secrets and PVCs of the Longhorn namespace.
+# - PersistentVolumes are cluster-scoped, and the Secrets and PVCs an endpoint
+#   refers to may be in another namespace: `pvCreate`, `pvcCreate`, `expand` of a
+#   volume with a PVC, and the Secret references of backing images need a
+#   ClusterRoleBinding, or bindings in the namespaces concerned.
+# - A ClusterRoleBinding to this role also lets its holder read every Secret
+#   and create or update every PVC of the cluster through the Kubernetes API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: longhorn-edit
+  labels: {{- include "longhorn.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["longhorn.io"]
+  resources: ["backingimages", "backupbackingimages", "backups", "backuptargets", "backupvolumes", "engineimages", "instancemanagers", "nodes", "orphans", "recurringjobs", "settings", "shardgroups", "shards", "snapshotgroups", "snapshots", "supportbundles", "systembackups", "systemrestores", "volumeattachments", "volumes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["longhorn.io"]
+  resources: ["backingimages", "backuptargets", "recurringjobs", "volumes"]
+  verbs: ["create", "update", "delete"]
+- apiGroups: ["longhorn.io"]
+  resources: ["backupbackingimages", "backups", "engineimages", "snapshotgroups", "snapshots", "supportbundles", "systembackups", "systemrestores"]
+  verbs: ["create", "delete"]
+- apiGroups: ["longhorn.io"]
+  resources: ["backupvolumes", "nodes", "replicas"]
+  verbs: ["update", "delete"]
+- apiGroups: ["longhorn.io"]
+  resources: ["settings", "volumeattachments"]
+  verbs: ["update"]
+- apiGroups: ["longhorn.io"]
+  resources: ["orphans"]
+  verbs: ["delete"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["persistentvolumes", "persistentvolumeclaims"]
+  verbs: ["create", "update"]
