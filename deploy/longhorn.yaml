@@ -1431,6 +1431,11 @@ spec:
               backingImageName:
                 description: The backing image name.
                 type: string
+              backupEncryptionSecret:
+                description: |-
+                  The Secret name recorded in volume.cfg for this backup chain.
+                  Empty means the chain is unencrypted.
+                type: string
               createdAt:
                 description: The backup volume creation time.
                 type: string
