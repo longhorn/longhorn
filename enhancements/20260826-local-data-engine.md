@@ -28,6 +28,7 @@ Measured results for the design described here are in the companion report,
   - Support v1/v2 features that do not depend on synchronous replication:
     - Over-provisioning.
     - Snapshots, backups, and restores (in a later phase).
+    - Filesystem trim (in a later phase).
     - Encryption (in a later phase).
 
 ### Non-goals
@@ -99,7 +100,9 @@ local data engine is enabled.
 A user selects the local data engine through a StorageClass and creates a PVC normally. Longhorn enforces
 `strict-local` data locality and exactly one replica. When the `csi-storage-capacity-tracking` setting is
 enabled, the kube-scheduler filters out nodes that cannot fit the requested volume; otherwise it places the
-pod without regard to local capacity, and provisioning fails on a node without enough capacity. The instance
+pod without regard to local capacity or `lvm` disks, and on a node that cannot hold the volume the replica
+stays unschedulable and the pod pending. The PV is pinned to a node only once the replica is placed, so
+rescheduling the pod to a usable node recovers such a volume. The instance
 manager then creates a logical volume, and CSI formats and mounts the logical-volume device directly into the
 workload.
 
@@ -109,6 +112,9 @@ workload.
 - Add `lvm` as a disk type. Its `path` is one or more empty block devices separated by `;`.
 - Reject any change to the `path` of an existing `lvm` disk in the node admission webhook. Devices cannot
   be added to or removed from a volume group in the first version.
+- Reject an eviction request on an `lvm` disk in the node admission webhook. A local replica is its
+  volume's only copy, so there is nothing to evict it to and the eviction would stall forever; the volume
+  must be deleted or moved by the user instead.
 - Add the `local-data-engine` setting that enables or disables the local data engine.
 - Add an immutable `provisioningMode` disk spec field with the options `thick` and `thin`. The node
   admission webhook defaults it to `thick` for `lvm` disks; for the other disk types the field stays empty
@@ -361,10 +367,16 @@ from Linux block-device statistics for each LV and disk.
 ### Snapshots
 
 Snapshots arrive in a later phase; the first version rejects snapshot creation for local volumes in the
-admission webhook. They will use native LVM thin snapshots and are therefore available in thin provisioning
-mode. Snapshot creation is a metadata operation, and the source and snapshot share unchanged chunks until
-one of them is modified. Whether thick volumes should also support snapshots, through classic COW LVs, is
-still open.
+admission webhook, and the manager rejects the legacy volume snapshot actions the same way. They will use
+native LVM thin snapshots and are therefore available in thin provisioning mode. Snapshot creation is a
+metadata operation, and the source and snapshot share unchanged chunks until one of them is modified.
+Whether thick volumes should also support snapshots, through classic COW LVs, is still open.
+
+### Filesystem Trim
+
+Filesystem trim arrives in a later phase: a local volume is mounted from its device-mapper device rather
+than `/dev/longhorn/<volume>`, so the current trim path cannot find its mount point. The first version
+rejects the trim action in the manager, and recurring jobs skip local volumes.
 
 ### Backup and Restore
 
