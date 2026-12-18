@@ -119,6 +119,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.nodeDrainPolicy) }}
     node-drain-policy: {{ .Values.defaultSettings.nodeDrainPolicy | quote }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.skipStrictLocalVolumeEvictionOnNodeDrain) }}
+    skip-strict-local-volume-eviction-on-node-drain: {{ .Values.defaultSettings.skipStrictLocalVolumeEvictionOnNodeDrain }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.detachManuallyAttachedVolumesWhenCordoned) }}
     detach-manually-attached-volumes-when-cordoned: {{ .Values.defaultSettings.detachManuallyAttachedVolumesWhenCordoned }}
     {{- end }}
@@ -248,6 +251,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.dataEngineCPUIsolationEnabled) }}
     data-engine-cpu-isolation-enabled: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.dataEngineCPUIsolationEnabled }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.dataEngineDedicatedMainCoreEnabled) }}
+    data-engine-dedicated-main-core-enabled: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.dataEngineDedicatedMainCoreEnabled }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.allowEmptyNodeSelectorVolume) }}
     allow-empty-node-selector-volume: {{ .Values.defaultSettings.allowEmptyNodeSelectorVolume }}
     {{- end }}
@@ -283,6 +289,9 @@ data:
     {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.rwxVolumeFastFailover) }}
     rwx-volume-fast-failover: {{ .Values.defaultSettings.rwxVolumeFastFailover}}
+    {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.rwxVolumeNumberOfConnections) }}
+    rwx-volume-number-of-connections: {{ .Values.defaultSettings.rwxVolumeNumberOfConnections }}
     {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.offlineReplicaRebuilding) }}
     offline-replica-rebuilding: {{ include "longhorn.multiTypeSetting" .Values.defaultSettings.offlineReplicaRebuilding }}
@@ -337,4 +346,10 @@ data:
     {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.kubernetesMetricsServerMetricsEnabled) }}
     kubernetes-metrics-server-metrics-enabled: {{ .Values.defaultSettings.kubernetesMetricsServerMetricsEnabled }}
+    {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.hookReleaseAttempts) }}
+    hook-release-attempts: {{ .Values.defaultSettings.hookReleaseAttempts | quote }}
+    {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.hookReleaseTimeout) }}
+    hook-release-timeout: {{ .Values.defaultSettings.hookReleaseTimeout | quote }}
     {{- end }}

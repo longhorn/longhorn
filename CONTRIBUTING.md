@@ -82,7 +82,7 @@ Each pull request must include:
 4. The test plan and actual test results.
 5. Any known risks, limitations, compatibility concerns, or follow-up work.
 
-Every commit and the pull request description must reference the related ticket number, for example `longhorn/longhorn#1234`. This links the change back to its tracking issue.
+Every commit and the pull request description must reference the related ticket. In a commit message, write the ticket as `longhorn/longhorn-1234`. Do not write `longhorn/longhorn#1234`, `#1234`, or an issue or pull request URL in a commit message: GitHub adds an entry to the timeline of the issue or pull request for each push or rebase of the commit. In the pull request description, write `Issue longhorn/longhorn#1234`. This links the change back to its tracking issue.
 
 A pull request should be focused and reviewable. Avoid combining unrelated fixes, refactoring, formatting changes, and feature work in the same pull request.
 
@@ -306,7 +306,7 @@ Before requesting review, confirm that:
 - [ ] There is a related issue in https://github.com/longhorn/longhorn/issues.
 - [ ] The code pull request targets the correct component repository.
 - [ ] The pull request description explains the motivation and scope.
-- [ ] The commit and pull request description reference the related ticket number (for example `longhorn/longhorn#1234`).
+- [ ] The commit references the related ticket as `longhorn/longhorn-1234` (no `#`), and the pull request description references it as `Issue longhorn/longhorn#1234`.
 - [ ] The pull request title follows Conventional Commits.
 - [ ] Each commit title follows Conventional Commits.
 - [ ] Each commit includes a valid DCO sign-off.

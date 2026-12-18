@@ -45,7 +45,7 @@ networkPolicies:
   v1DataEngineInitiatorSourceCIDRs: []
   # -- Additional TCP ports used by recovery backend mesh transport.
   recoveryBackendAdditionalIngressPorts: []
-  # -- Sources permitted to scrape Longhorn Manager metrics on TCP/9500 when `restrictInternalTraffic` is enabled. Each entry is a NetworkPolicy peer. TCP/9500 also serves the Longhorn Manager REST API, so scope every entry as narrowly as the scraper allows, for example a `namespaceSelector` and a `podSelector` in one entry rather than a namespace on its own. When empty, only the Longhorn components already listed in the policy can reach Longhorn Manager.
+  # -- Sources permitted to scrape Longhorn Manager metrics on TCP/9500 and hook executor metrics on TCP/9506 when `restrictInternalTraffic` is enabled. Each entry is a NetworkPolicy peer. TCP/9500 also serves the Longhorn Manager REST API, so scope every entry as narrowly as the scraper allows, for example a `namespaceSelector` and a `podSelector` in one entry rather than a namespace on its own. When empty, only the Longhorn components already listed in the policy can reach Longhorn Manager, and nothing can reach the hook executor.
   metricsScrapeSources: []
 image:
   longhorn:
@@ -350,6 +350,8 @@ defaultSettings:
   nodeDownPodDeletionPolicy: ~
   # -- Policy that defines the action Longhorn takes when a node with the last healthy replica of a volume is drained.
   nodeDrainPolicy: ~
+  # -- Setting that skips eviction of strict-local volume replicas on a draining node. Only takes effect when the Node Drain Policy is "block-for-eviction", "block-for-eviction-if-contains-last-replica" or "block-if-contains-last-replica". When enabled, the drain is allowed once every volume on the node is detached and the strict-local replicas are stopped. WARNING: The drained node holds the only copy of the data of these volumes. Removing the node after the drain results in data loss.
+  skipStrictLocalVolumeEvictionOnNodeDrain: ~
   # -- Setting that allows automatic detaching of manually-attached volumes when a node is cordoned.
   detachManuallyAttachedVolumesWhenCordoned: ~
   # -- Number of seconds that Longhorn waits before reusing existing data on a failed replica instead of creating a new replica of a degraded volume.
@@ -440,6 +442,8 @@ defaultSettings:
   dataEngineInterruptModeEnabled: ~
   # -- Applies only to the V2 Data Engine. Steers host hardware IRQs, unbound kernel workqueue workers, and network Receive Packet Steering (RPS) away from the CPUs used by the Storage Performance Development Kit (SPDK) target daemon, so that interrupt handling, deferred kernel work, and network softirq processing do not preempt SPDK polling reactors. When applying the setting, Longhorn will try to restart all V2 instance-manager pods if all volumes are detached and eventually restart the instance manager pod without instances running on the instance manager. This value can be overridden per Instance Manager via Spec.DataEngineSpec.V2.CPUIsolationEnabled (set to "true" or "false" on a specific instance manager to force the value on that node; leave empty to inherit this setting). The default value is "{"v2":"false"}".
   dataEngineCPUIsolationEnabled: ~
+  # -- Applies only to the V2 Data Engine. Specifies whether the first (lowest-numbered) core of the Storage Performance Development Kit (SPDK) target daemon's CPU cores is dedicated to the admin (main) reactor, which handles management RPCs. When disabled, the I/O pollers run on every assigned core, and the admin reactor shares the first core with them. Changing this setting recreates the V2 Instance Manager pods that have no running instances. The default value is "{"v2":"true"}".
+  dataEngineDedicatedMainCoreEnabled: ~
   # -- Applies only to the V2 Data Engine. If the Data Engine CPU Core Number setting is specified, this setting will be ignored. It specifies the CPU cores on which the Storage Performance Development Kit (SPDK) target daemon runs. The daemon is deployed in each Instance Manager pod. Ensure that the assigned CPU cores do not exceed the guaranteed CPUs allocated to the V2 Data Engine Instance Manager. A minimum of 2 CPU cores is recommended. SPDK uses a busy-polling reactor model where the master reactor handles both I/O polling and management RPCs. When only a single core is assigned, heavy I/O workloads can delay or starve RPC processing, resulting in increased latency, timeout events, and operational instability. Assigning 2 or more cores allows I/O and management tasks to run on separate reactors, improving responsiveness and operational stability. Accepts either hexadecimal CPU masks (for example, 0x3 or 0xff) or CPU list format (for example, 0-1,2,5). CPU lists are automatically converted to hexadecimal masks. The default value is 0x3.
   dataEngineCPUMask: ~
   # -- Applies only to the V2 Data Engine. It can be applied only when the kubelet CPU policy is set to static. It has higher priority than the Data Engine CPU Mask setting. Therefore, when specified, the CPU Mask setting will be ignored. Specifies the number of CPU cores allocated to the Storage Performance Development Kit (SPDK) target daemon. The daemon is deployed in each Instance Manager pod. Ensure that the assigned CPU cores do not exceed the guaranteed CPUs allocated to the V2 Data Engine Instance Manager. A minimum of 2 CPU cores is recommended. SPDK uses a busy-polling reactor model where the master reactor handles both I/O polling and management RPCs. When only a single core is assigned, heavy I/O workloads can delay or starve RPC processing, resulting in increased latency, timeout events, and operational instability. Assigning 2 or more cores allows I/O and management tasks to run on separate reactors, improving responsiveness and operational stability. The default value is "{"v2":"0"}".
@@ -488,6 +492,8 @@ defaultSettings:
   autoCleanupSnapshotAfterOnDemandBackupCompleted: ~
   # -- Setting that allows Longhorn to detect node failure and immediately migrate affected RWX volumes.
   rwxVolumeFastFailover: ~
+  # -- The number of connections a node opens to the share manager of a RWX volume when it mounts the volume. More connections can improve RWX volume throughput. Set to 0 to use a single connection (the system default). The value applies only to new mounts; a mounted RWX volume keeps its value until it is remounted. It does not apply to a RWX volume whose StorageClass sets the `nfsOptions` parameter: those mount options are used as they are.
+  rwxVolumeNumberOfConnections: ~
   # -- Enables automatic rebuilding of degraded replicas while the volume is detached. This setting only takes effect if the individual volume setting is set to `ignored` or `enabled`.
   offlineReplicaRebuilding: ~
   # -- Controls whether Longhorn monitors and records health information for node disks. When disabled, disk health checks and status updates are skipped.
@@ -498,6 +504,10 @@ defaultSettings:
   csiStorageCapacityTracking: ~
   # -- Setting that allows Longhorn to query the Kubernetes Metrics Server ('metrics.k8s.io') for pod and node resource usage.
   kubernetesMetricsServerMetricsEnabled: ~
+  # -- Number of times the hook executor runs a member's post-command in one pod when the command fails or times out, before it gives up and marks the pod PostFailed. The snapshot group controller uses the same number, with `hookReleaseTimeout`, to bound how long a deleting hooked group waits for its release before abandoning it.
+  hookReleaseAttempts: ~
+  # -- Seconds each post-command attempt may run before the hook executor cancels its exec session and counts the attempt as timed out. Cancelling the session does not kill the process in the pod.
+  hookReleaseTimeout: ~
 # -- Setting that allows you to update the default backupstore.
 defaultBackupStore:
   # -- Endpoint used to access the default backupstore. (Options: "NFS", "CIFS", "AWS", "GCP", "AZURE")
@@ -602,6 +612,42 @@ longhornGlobalManager:
     minAvailable: 1
     # -- Maximum number or percentage of global manager pods that can be unavailable during a disruption. When set, it takes precedence over `longhornGlobalManager.podDisruptionBudget.minAvailable`.
     maxUnavailable: ""
+longhornHookExecutor:
+  # -- Whether to install the hook executor and its supporting resources.
+  enabled: true
+  # -- Replica count for the hook executor. One replica is the active leader; the other is a warm standby. The executor runs VolumeHookPolicy pre and post commands inside application pods.
+  replicas: 2
+  # -- Maximum number of SnapshotGroups whose pre-commands run at the same time. The release side is not bounded by this value.
+  pauseWorkers: 5
+  # -- PriorityClass for the hook executor.
+  priorityClass: *defaultPriorityClassNameRef
+  # -- Affinity for hook executor pods. The default spreads replicas across nodes.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          podAffinityTerm:
+            labelSelector:
+              matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                    - longhorn-hook-executor
+            topologyKey: kubernetes.io/hostname
+  # -- Resource requests and limits for hook executor pods.
+  resources: ~
+  # -- Node tolerations for hook executor pods.
+  tolerations: []
+  # -- Node selector for hook executor pods.
+  nodeSelector: {}
+  # -- Annotations for hook executor pods.
+  annotations: {}
+  # -- Pod Disruption Budget for the hook executor. Effective only when `longhornHookExecutor.replicas` is greater than 1.
+  podDisruptionBudget:
+    # -- Setting that allows you to enable the Pod Disruption Budget for the hook executor.
+    enabled: false
+    # -- Maximum number of hook executor pods that can be unavailable during a voluntary disruption such as a node drain. Keep this at least 1 so a drain can always proceed while the standby takes over the leader Lease.
+    maxUnavailable: 1
 longhornDriver:
   log:
     # -- Format of longhorn-driver logs. (Options: "plain", "json")
@@ -625,6 +671,18 @@ longhornDriver:
 longhornUI:
   # -- Replica count for Longhorn UI.
   replicas: 2
+  # -- Readiness probe for Longhorn UI. The default HTTP check uses the Longhorn API through the UI proxy.
+  readinessProbe:
+    # -- Enable the UI readiness probe. With the default API check, a backend outage makes UI pods unready.
+    enabled: false
+    initialDelaySeconds: 1
+    periodSeconds: 10
+    timeoutSeconds: 5
+    successThreshold: 1
+    failureThreshold: 5
+    httpGet:
+      path: /v1
+      port: 8000
   # -- PriorityClass for Longhorn UI.
   priorityClass: *defaultPriorityClassNameRef
   # -- Affinity for Longhorn UI pods. Specify the affinity you want to use for Longhorn UI.
