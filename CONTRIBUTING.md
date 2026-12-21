@@ -81,6 +81,7 @@ Each pull request must include:
 3. The motivation and context for the change.
 4. The test plan and actual test results.
 5. Any known risks, limitations, compatibility concerns, or follow-up work.
+6. A disclosure of the AI tools used, if any. See [AI-Assisted Contributions](#ai-assisted-contributions).
 
 Every commit and the pull request description must reference the related ticket. In a commit message, write the ticket as `longhorn/longhorn-1234`. Do not write `longhorn/longhorn#1234`, `#1234`, or an issue or pull request URL in a commit message: GitHub adds an entry to the timeline of the issue or pull request for each push or rebase of the commit. In the pull request description, write `Issue longhorn/longhorn#1234`. This links the change back to its tracking issue.
 
@@ -204,6 +205,67 @@ or, for multiple commits:
 git rebase --signoff <base-branch>
 ```
 
+## AI-Assisted Contributions
+
+Longhorn accepts contributions made with the help of AI tools. If AI tools were used, the commit message must identify them with a `Co-authored-by` or `Assisted-by` trailer.
+
+The author must be a person. The human author is fully responsible for every issue and pull request they submit, no matter how the content was produced. Crediting an AI tool does not transfer or share that responsibility.
+
+This section applies to code, tests, documentation, enhancement proposals, issues, and review discussions. AI-assisted contributions must also meet every other requirement in this guide.
+
+### Author Responsibilities
+
+Before requesting review, the author must:
+
+- Read and understand every line of the change, and be able to explain what it does, why it is needed, and why it is correct.
+- Review the complete diff and remove unrelated or unnecessary changes.
+- Build and test the change as described in [Testing Requirements](#testing-requirements). Report only results from tests that were actually run. A statement from an AI tool that the change works is not a test result.
+- Check that the commit messages, pull request description, and documentation are accurate and concise.
+- Make sure that the contribution, including any AI-generated content, can be submitted under the project license.
+
+During review, the author must respond to comments based on their own understanding of the change. Using AI tools to translate or polish a reply is fine, but do not post AI-generated answers that you have not verified or cannot explain.
+
+### Disclosure and Attribution
+
+Every commit that contains AI-generated or AI-assisted content must include one of the following trailers for each AI tool used:
+
+- `Co-authored-by`: the AI tool generated a substantial part of the commit.
+- `Assisted-by`: the AI tool helped, but the human author wrote most of the commit.
+
+If you are not sure which one applies, use `Co-authored-by`. For `Co-authored-by`, use the name and email address that the tool provides, and do not make up an address.
+
+```text
+Co-authored-by: <AI tool name> <email address provided by the tool>
+Signed-off-by: Your Name <your-email@example.com>
+```
+
+```text
+Assisted-by: <AI tool name>
+Signed-off-by: Your Name <your-email@example.com>
+```
+
+The issue or pull request description must also name the AI tools and describe what they were used for. For example:
+
+```text
+AI assistance: <tool name> was used to draft the unit tests and refactor the
+retry logic. I have reviewed, understood, and tested all of the changes.
+```
+
+An AI tool must not be the commit author or appear in a `Signed-off-by` line. Only a person can certify the DCO, so add your own sign-off after you have reviewed the change. See [DCO Sign-off](#dco-sign-off).
+
+For security reports, follow the AI disclosure requirements in the [security policy](https://github.com/longhorn/longhorn/blob/master/SECURITY.md).
+
+### Contributions That Do Not Meet These Requirements
+
+Maintainers may close a pull request without a full review if it does not meet these requirements, for example when:
+
+- The author cannot explain the change or answer review questions about it.
+- The change has not been tested, or the reported test results are missing, inaccurate, or made up.
+- The pull request appears to be AI output that the author has not reviewed.
+- AI tools were used, but the required trailer or disclosure is missing.
+
+A closed pull request can be reopened or resubmitted after the author has addressed the problems.
+
 ## Coding Convention
 
 Go code must follow the Longhorn coding convention:
@@ -310,6 +372,8 @@ Before requesting review, confirm that:
 - [ ] The pull request title follows Conventional Commits.
 - [ ] Each commit title follows Conventional Commits.
 - [ ] Each commit includes a valid DCO sign-off.
+- [ ] The author has reviewed and understands every line of the change, including any AI-generated content.
+- [ ] If AI tools were used, each affected commit includes a `Co-authored-by` or `Assisted-by` trailer, and the pull request description describes how they were used.
 - [ ] The change has been tested.
 - [ ] The test steps and results are included in the pull request description.
 - [ ] Go imports follow the Longhorn coding convention.
