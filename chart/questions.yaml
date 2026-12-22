@@ -940,6 +940,13 @@ questions:
         group: Longhorn V2 Data Engine Settings
         type: string
         default: '{"v2":""}'
+      - variable: defaultSettings.localDataEngine
+        label: Local Data Engine
+        description: >-
+          Setting that allows you to enable the Local Data Engine, which is backed by LVM and serves strict-local volumes with a single replica. **Caution**: **Do not modify this setting while volumes are still attached.** Enabling this setting does not start Instance Manager pods by itself. The Instance Manager pod for the Local Data Engine runs only on nodes with an LVM disk.
+        group: Longhorn Local Data Engine Settings
+        type: boolean
+        default: false
       - variable: defaultSettings.autoCleanupSnapshotWhenDeleteBackup
         label: Auto Cleanup Snapshot When Delete Backup
         description: >-
