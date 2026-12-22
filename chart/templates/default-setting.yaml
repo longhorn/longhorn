@@ -350,6 +350,9 @@ data:
     {{- if not (kindIs "invalid" .Values.defaultSettings.kubernetesMetricsServerMetricsEnabled) }}
     kubernetes-metrics-server-metrics-enabled: {{ .Values.defaultSettings.kubernetesMetricsServerMetricsEnabled }}
     {{- end }}
+    {{- if not (kindIs "invalid" .Values.defaultSettings.backupEncryptionSecret) }}
+    backup-encryption-secret: {{ .Values.defaultSettings.backupEncryptionSecret | quote }}
+    {{- end }}
     {{- if not (kindIs "invalid" .Values.defaultSettings.hookReleaseAttempts) }}
     hook-release-attempts: {{ .Values.defaultSettings.hookReleaseAttempts | quote }}
     {{- end }}
