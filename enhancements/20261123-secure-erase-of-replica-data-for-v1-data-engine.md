@@ -197,6 +197,7 @@ Longhorn does not show the value that a disk uses now, and records no event for 
 
   A disk is clear only when the instance manager is `running` and its summary of the disk has `itemCount` at `0`. The field is missing when the instance manager does not support this feature, or when the last poll did not get an answer. The list of ready items is not in the status. In the state `unknown`, for example while the node is down, the field keeps its last value and does not show a clear disk. The Node shows the UUID of each disk in `status.diskStatus.<disk name>.diskUUID`.
 - The disk condition `DiskEraserReady` shows whether the manager applied the erase method of the disk. It is `True` when the disk configuration file holds `zero` and the erase folder exists. It is `False` with a reason and a message when a step failed, and the manager tries again at its next reconcile. A disk has no such condition only in one state. Its erase method is empty, the disk configuration file holds the empty value, and no erase folder exists.
+- The space of the erase folder counts in the load of the disk for the replica scheduler. A disk with a large backlog has the disk condition `Schedulable` at `False` with the reason `DiskPressure`. Until the overwrites end, it takes no new replica, and the auto-balance moves no replica to it. A volume or claim expansion of a replica on it is refused.
 - The disk space of an erase item stays in use until the item is overwritten and removed. Thus space comes back later than the operation reports. A new item shows in the summary within about one minute, at the next scan. During an overwrite, the instance manager logs its progress once a minute, with the write rate and an estimate of the time left.
 - A file that a process can still read is blocked, and `blockedItemCount` counts it. The instance manager overwrites it after the file is closed. An example: a backup of a snapshot reads the file of that snapshot, and a purge coalesces the parent of the snapshot. The coalesce releases the old file of the snapshot, which the backup still has open.
 - A filesystem trim and the pruning of a snapshot behave as today on every disk.
@@ -220,6 +221,9 @@ The documentation must state these clearly.
 - For a short time, a release removes its file as today without a log. This time starts when the manager writes `zero` into the disk configuration file, and ends when it creates the erase folder. The same occurs after a user removes the erase folder by hand, until the manager creates it again.
 - A change of a disk to the empty value is an erase cancellation. The removed erase items are not unerased releases. Longhorn does not count them.
 - The overwrite never blocks a release. The log is the complete record of the unerased releases that Longhorn detects. For an audit, collect the logs. The summary in the InstanceManager status is for observation only. A cancellation can fail, for example when the write of the disk configuration file fails. Then the summary shows zeros while files are still in the erase folder. While the instance manager is in the state `unknown`, the summary keeps its last value, as the instance list does. Thus a disk is clear only while the instance manager is `running`. The scanner scans every minute, so a new item can be missing from the summary for about one minute.
+- The scheduler counts the erase folder as 0 while the summary of the disk is missing, or while the instance manager is not `running`. A failed cancellation that shows zeros gives 0 too. The actual space condition still holds, because `StorageAvailable` comes from `statfs`.
+- The value follows the erase scanner. Thus it changes at most once a minute, or at once after an overwrite ends. The disk condition `Schedulable` follows at most 30 seconds later.
+- A large erase backlog also refuses a volume or claim expansion of a replica on that disk, until the overwrites end.
 - The instance manager overwrites a file only after every process has closed it. A process that keeps the file open keeps the file and its space in the erase folder.
 - The overwrite needs file leases. Set the host sysctl `fs.leases-enable` to `1`. When leases are disabled, the instance manager removes each file without an overwrite and logs an unerased release.
 - A slow or failing disk delays the overwrite of its erase items for as long as necessary. There is no time limit. The instance manager does not try again after an overwrite returns an error. It removes the file and logs an unerased release.
@@ -258,6 +262,7 @@ The [longhorn/website](https://github.com/longhorn/website) documentation change
   | `currentFileErasedBlockCount` | integer | count of blocks that the overwrite of the current file wrote so far; `0` when no overwrite runs |
 
   The ready items of the `DiskEraseStatus` answer are not in the status.
+
 
 This proposal adds no other condition type.
 
@@ -535,6 +540,52 @@ The instance manager controller also removes `eraseStatus` in `syncInstanceStatu
 
 A disk is clear only when two conditions are true. The default v1 instance manager of the node is in the state `running`. Its `status.eraseStatus` has the UUID of the disk, with `itemCount` at `0`. Any other state, also `unknown`, does not show a clear disk. The UUID of a disk is in `status.diskStatus.<disk name>.diskUUID` of the Node.
 
+#### Erase folder space in the replica scheduler (`longhorn/longhorn-manager`)
+
+The files of the erase folder take space that Longhorn cannot give to a new replica. Thus this space counts in the load of the disk for the replica scheduler. No new field goes into the Node resource.
+
+**Source of the value.** `GetDiskSchedulingInfo` fills a new field `DiskSchedulingInfo.StorageErasing` ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1639-L1659)):
+
+1. It takes `Node.status.diskStatus.<disk name>.instanceManagerName` ([`node.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/k8s/pkg/apis/longhorn/v1beta2/node.go#L213)). For a v1 filesystem disk, the disk monitor sets it to the default v1 instance manager of the node ([`disk_monitor.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/monitor/disk_monitor.go#L288-L293)).
+2. It reads that InstanceManager resource with `GetInstanceManagerRO` ([`longhorn.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/datastore/longhorn.go#L4987-L4989)).
+3. It takes `status.eraseStatus[<disk UUID>].itemSize`, the allocated bytes of the erase folder as the erase scanner counts them.
+
+The value is 0 in four cases. The name is empty, the resource is gone, the instance manager is not `running`, or the summary has no entry for the disk. A failed read gives 0 and no error, so a scheduling decision never fails because of this field. The state check is necessary, because an instance manager in the state `unknown` keeps its last summary.
+
+The node controller needs no change and no new watch. It calls `GetDiskSchedulingInfo` itself for the disk condition `Schedulable` ([`node_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/node_controller.go#L1032)).
+
+**The two checks.** `IsSchedulableToDisk` checks two conditions today ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1274-L1311)):
+
+| Condition | Today | With this proposal |
+| --- | --- | --- |
+| Actual space | `StorageAvailable - requiredStorage > StorageMaximum * MinimalAvailablePercentage / 100` | no change |
+| Scheduling space | `size + StorageScheduled <= (StorageMaximum - StorageReserved) * OverProvisioningPercentage / 100` | `size + StorageScheduled + StorageErasing` against the same limit |
+
+`IsSchedulableToDiskConsiderDiskPressure` adds the field to its usage percentage ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1428-L1449)):
+
+| Check | Today | With this proposal |
+| --- | --- | --- |
+| Usage percentage | `(requiredStorage + StorageScheduled + StorageReserved) * 100 / StorageMaximum < diskPressurePercentage` | `requiredStorage + StorageScheduled + StorageReserved + StorageErasing` against the same `StorageMaximum` |
+
+This term has no `statfs` source, so the field is counted once, unlike in the balance score. The failure message of `IsSchedulableToDisk` (line 1305) and the log fields of `IsSchedulableToDiskConsiderDiskPressure` (lines 1429 to 1436) also name `StorageErasing`.
+
+**Callers of the two checks.**
+
+- The node controller calls `IsSchedulableToDisk` with the size 0 for the disk condition `Schedulable`, and sets `False` with the reason `DiskPressure` when it fails. Thus a disk with a large erase backlog reports `DiskPressure`, and takes no new replica until the overwrites end. This is intended.
+- `CheckReplicasSizeExpansion` calls `IsSchedulableToDisk` for an expansion ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1661-L1721)). Its callers are the claim resize webhook, the REST manager, and the volume controller. Thus a large erase backlog also refuses a volume or claim expansion. The user accepts this.
+- `FilterNodesSchedulableForVolume` calls `IsSchedulableToDisk` ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1463-L1495)). The zone and node auto-balance use it, so they also avoid such a disk.
+- The replica auto-balance for disk pressure uses `IsSchedulableToDiskConsiderDiskPressure` ([`volume_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/volume_controller.go#L4193-L4280) `checkReplicaDiskPressuredSchedulableCandidates`). Thus it moves no replica to a disk with a large erase backlog.
+
+**What does not change.** `ValidateDiskAvailableForExpansion` ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1313-L1345)), `IsDiskUnderPressure` ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1453-L1460)), `isDiskNotFull` ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L1633-L1637)), and the balance score do not change. Each of them starts from `StorageAvailable`. `StorageAvailable` comes from `statfs` ([`file.go`](https://github.com/longhorn/go-common-libs/blob/d3ec8b4403d1/io/file.go#L237-L274) `GetDiskStat`). The node controller truncates it to 100 MiB for a filesystem disk ([`node_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/node_controller.go#L896-L903)). Thus the files of the erase folder already lower it. The balance score uses it too ([`replica_scheduler.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/scheduler/replica_scheduler.go#L784) `getDiskWithMostBalanceScore`). A second subtraction of `StorageErasing` there counts the same space twice.
+
+`StorageScheduled` does not change. It is the sum of the replica `Spec.VolumeSize`, the backing image `Status.RealSize`, and the shard `Spec.Size` on the disk ([`node_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/node_controller.go#L993-L1027)). It keeps its meaning: the space of the components that Longhorn operates. An earlier version of this requirement added the erase folder to `StorageScheduled`, which changed its users. With `StorageScheduled` unchanged, they keep their behavior:
+
+- The node validator rejects the removal of a disk while its `StorageScheduled` is not 0 ([`validator.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/webhook/resources/node/validator.go#L228-L236)). Thus the erase folder never blocks the removal of a disk from the node spec.
+- The node metrics ([`node_collector.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/metrics_collector/node_collector.go#L326-L331)) and the REST disk object ([`model.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/api/model.go#L505-L517)) show `StorageScheduled` as today.
+- CSI `GetCapacity` keeps its formula: the over-provisioning limit minus `StorageScheduled` ([`controller_server.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/csi/controller_server.go#L834-L845)). It skips a disk whose condition `Schedulable` is not `True`. Thus a disk in `DiskPressure` from an erase backlog gives no capacity there.
+
+The scheduler reads the InstanceManager resource when it schedules. Thus the value is as fresh as the scanner: it changes at most once a minute, or at once after an overwrite ends. The disk condition `Schedulable` follows the sync of the node controller, at most 30 seconds later.
+
 #### Recording unerased releases
 
 The component that detects an unerased release writes it to its log, with the operation, the replica directory, the file, and the reason. The log is the complete record. Longhorn raises no event for it.
@@ -693,6 +744,16 @@ The component that detects an unerased release writes it to its log, with the op
   - The instance manager controller removes `eraseStatus` with the instance list in the states `stopped`, `error`, `starting`, and `upgrading`.
   - In the state `unknown`, `eraseStatus` keeps its last value, as the instance list does.
   - A new default instance manager starts without `eraseStatus`.
+  - `GetDiskSchedulingInfo` fills `StorageErasing` from `itemSize` of the instance manager that `instanceManagerName` of the disk names.
+  - It gives 0 for an empty name, a missing resource, and an instance manager that is not `running`, also `unknown`. It gives 0 for a disk without an entry, and for a failed read, with no error.
+  - `IsSchedulableToDisk` fails the scheduling space condition when `size + StorageScheduled + StorageErasing` is above the limit. The same disk passes with `StorageErasing` at 0.
+  - `IsSchedulableToDiskConsiderDiskPressure` adds `StorageErasing` to its usage percentage. A disk whose erase backlog puts the percentage at or above `diskPressurePercentage` fails the check.
+  - The replica auto-balance finds no candidate on a disk with a large erase backlog (`checkReplicaDiskPressuredSchedulableCandidates`).
+  - The actual space condition, the balance score, and `IsDiskUnderPressure` do not use `StorageErasing`.
+  - The failure message of `IsSchedulableToDisk` and the log fields of `IsSchedulableToDiskConsiderDiskPressure` name `StorageErasing`.
+  - A disk with a large erase backlog gets `Schedulable` `False` with `DiskPressure` from the node controller, and the scheduler does not choose it.
+  - `CheckReplicasSizeExpansion` refuses an expansion on a disk with a large erase backlog. `ValidateDiskAvailableForExpansion` does not use `StorageErasing`.
+  - `StorageScheduled` does not include the erase folder. The node validator still accepts the removal of a disk with an erase folder and `StorageScheduled` at 0.
   - Replica deletion, with a fake host namespace:
     - a disk with an erase folder: each replica image file moves to `erase/<replica directory>/<UUIDv7>-<file name>`. Then the rest of the directory is removed;
     - a disk without an erase folder: the `stat` check fails, and the deletion of today runs. The rule of today for the active or matching Replica resource applies. The controller does not create the erase folder;
@@ -748,7 +809,7 @@ Without an erase folder, the same releases remove the files as today.
 - No volume, engine, or replica changes, and no data migration is necessary.
 - An engine image without this feature does not use the erase folder. Its replicas release files as today, also on a disk set to `zero`. See [Limitations](#limitations).
 - The default instance manager of the release has disk service API version 2, with `DiskEraseStatus` and `DiskEraseItemStart`. Until it runs, erase items wait, and `eraseStatus` is missing. Replica deletions do not wait. The proto of the InstanceWatch stream does not change.
-- The Node disk spec field, the InstanceManager status field, and the disk condition type `DiskEraserReady` are new. This proposal adds no new CRD.
+- The Node disk spec field, the InstanceManager status field, and the disk condition type `DiskEraserReady` are new. Until the default instance manager of the release runs, the scheduler counts the erase folder as 0, and scheduling behaves as today. This proposal adds no new CRD.
 - A downgrade is not supported, as for Longhorn in general. Erase items that exist at that time stay on the disk.
 
 ## Note
