@@ -434,6 +434,8 @@ defaultSettings:
   v1DataEngine: ~
   # -- Setting that allows you to enable the V2 Data Engine, which is based on the Storage Performance Development Kit (SPDK).
   v2DataEngine: ~
+  # -- Setting that allows you to enable the Local Data Engine, which is backed by LVM and serves strict-local volumes with a single replica.
+  localDataEngine: ~
   # -- Applies only to the V2 Data Engine. Enables hugepages for the Storage Performance Development Kit (SPDK) target daemon. If disabled, legacy memory is used. Allocation size is set via the Data Engine Memory Size setting.
   dataEngineHugepageEnabled: ~
   # -- Applies only to the V2 Data Engine. Specifies the hugepage size, in MiB, for the Storage Performance Development Kit (SPDK) target daemon. The default value is "{"v2":"2048"}"
