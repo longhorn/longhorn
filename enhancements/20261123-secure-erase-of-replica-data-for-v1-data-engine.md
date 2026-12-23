@@ -280,7 +280,7 @@ Two new RPCs for filesystem disks. Block disks are not supported. The API versio
 
 | RPC | Request | Answer |
 | --- | --- | --- |
-| `DiskEraseStatus` | the filesystem disks of the node, each with its disk UUID, its path, and its erase method | for each disk of the request, a summary with the fields of `eraseStatus`, and the 10 oldest ready items. A disk whose state the scanner does not know has no summary |
+| `DiskEraseStatus` | the filesystem disks of the node, each with its disk UUID, its path, and its erase method | for each disk of the request, a summary with the fields of `eraseStatus`, and the 10 oldest ready items. Each ready item is its path relative to the erase folder, in the same form as the item of `DiskEraseItemStart`. A disk whose state the scanner does not know has no summary |
 | `DiskEraseItemStart` | the disk UUID, the disk path, and the item, as its path relative to the erase folder | `started`, `busy`, `notReady`, or `notFound` |
 
 The size of the `DiskEraseStatus` answer does not depend on the count of erase items. The call also tells the scanner which disks to scan, and keeps it running (see [Erase scanner and eraser](#erase-scanner-and-eraser-longhornlonghorn-instance-manager)).
@@ -451,7 +451,7 @@ A lock for each disk serializes two checks in the same instance manager. One is 
 
 A blocked item is not a failure. The scanner checks it again at its next scan. For each disk, the scanner keeps the count and the size of the items, and the count of blocked items. It also keeps the 10 oldest ready items, and the recorded names of each inode. The size counts the allocated bytes of each inode once.
 
-A scan, a report, or a start notification can change the state of a disk. Then the scanner sends an event on the existing InstanceWatch stream. Examples of a change are a new item, a removed item, a new ready item, and the start or the end of an overwrite. A scan that gives a disk a summary after a state with no summary is also a change, also when the summary is zeros. Examples are the first scan of a disk and the scan after a change of the method in the request. InstanceWatch sends only `emptypb.Empty` through one `notifyChan`, and each watcher goroutine writes to that channel ([`instance.go`](https://github.com/longhorn/longhorn-instance-manager/blob/2bb1f53df8/pkg/instance/instance.go#L751-L871) `handleNotify`, `InstanceWatch`). Thus an erase watcher can write to the same channel, and the proto does not change. The instance manager monitor of the manager marks an update on any message, and polls at its next tick of 1 second. Without a message it polls every 60 seconds ([`instance_manager_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/instance_manager_controller.go#L2982-L3036), [`types.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/engineapi/types.go#L65-L67)). Thus the manager learns of a change in about one second, and of a new release within about one minute.
+A scan, a report, or a start notification can change the state of a disk. Then the scanner sends an event on the existing InstanceWatch stream. Examples of a change are a new item, a removed item, a new ready item, and the start or the end of an overwrite. A scan that gives a disk a summary after a state with no summary is also a change, also when the summary is zeros. Examples are the first scan of a disk and the scan after a change of the method in the request. InstanceWatch sends only `emptypb.Empty` through one `notifyChan`, and each watcher goroutine writes to that channel ([`instance.go`](https://github.com/longhorn/longhorn-instance-manager/blob/2bb1f53df8/pkg/instance/instance.go#L751-L871) `handleNotify`, `InstanceWatch`). Thus InstanceWatch can start one more goroutine for each stream. This goroutine gets the events of the scanner and writes to the same channel. The proto does not change. The instance manager monitor of the manager marks an update on any message, and polls at its next tick of 1 second. Without a message it polls every 60 seconds ([`instance_manager_controller.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/controller/instance_manager_controller.go#L2982-L3036), [`types.go`](https://github.com/longhorn/longhorn-manager/blob/c3cb90f103/engineapi/types.go#L65-L67)). Thus the manager learns of a change in about one second, and of a new release within about one minute.
 
 ##### Eraser
 
@@ -506,7 +506,9 @@ Two instance managers can work on one disk for a while, for example during an up
 
 ##### `DiskEraseStatus` answer
 
-The answer has, for each disk of the request, a summary and the 10 oldest ready items. The scanner gives the counts, the size, and the ready items of its last scan. The eraser gives the current file and its progress at the time of the call. A disk has no summary in three cases. The first scan of the disk has not ended. A scan after a change of the method in the request has not ended. The last scan ended at step 1 without a summary.
+The answer has, for each disk of the request, a summary and the 10 oldest ready items. Each ready item is its path relative to the erase folder, for example `pvc-1a-3f2b9c1d/01a253ab-1c00-7a2b-9c3d-4e5f6a7b8c9d-volume-snap-s2.img`. The instance manager monitor gives it unchanged to `DiskEraseItemStart`.
+
+The scanner gives the counts, the size, and the ready items of its last scan. The eraser gives the current file and its progress at the time of the call. A disk has no summary in three cases. The first scan of the disk has not ended. A scan after a change of the method in the request has not ended. The last scan ended at step 1 without a summary.
 
 #### Erase summary and next erase (`longhorn/longhorn-manager`)
 
