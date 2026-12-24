@@ -820,6 +820,10 @@ httproute:
   path: /
   # -- Path match type for HTTPRoute. (Options: "Exact", "PathPrefix")
   pathType: PathPrefix
+  # -- Additional labels for the HTTPRoute. The chart's default labels take precedence.
+  labels: {}
+  ## Example:
+  #  protected: "true"
   # -- Annotations for the HTTPRoute resource in the form of key-value pairs.
   annotations: {}
   ## Example:

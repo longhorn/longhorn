@@ -1,4 +1,8 @@
 {{- if .Values.httproute.enabled -}}
+  {{- $labels := .Values.httproute.labels -}}
+  {{- if not (or (kindIs "invalid" $labels) (kindIs "map" $labels)) }}
+    {{- fail "httproute.labels must be a YAML map of label keys and values" }}
+  {{- end }}
   {{- $filters := .Values.httproute.filters -}}
   {{- if $filters }}
     {{- if not (kindIs "slice" $filters) }}
@@ -19,8 +23,18 @@ kind: HTTPRoute
 metadata:
   name: longhorn-httproute
   namespace: {{ include "release_namespace" . }}
-  labels: {{- include "longhorn.labels" . | nindent 4 }}
+  {{- $standardLabels := include "longhorn.labels" . }}
+  labels: {{- $standardLabels | nindent 4 }}
     app: longhorn-httproute
+    {{- $reserved := $standardLabels | fromYaml }}
+    {{- range $key, $value := $labels }}
+      {{- if and (ne $key "app") (not (hasKey $reserved $key)) }}
+        {{- if or (kindIs "map" $value) (kindIs "slice" $value) (kindIs "invalid" $value) }}
+          {{- fail (printf "httproute.labels[%s] must be a scalar value" $key) }}
+        {{- end }}
+    {{ $key | quote }}: {{ $value | quote }}
+      {{- end }}
+    {{- end }}
   {{- with .Values.httproute.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
