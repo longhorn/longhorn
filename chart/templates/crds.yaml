@@ -725,6 +725,12 @@ spec:
                 - "16777216"
                 format: int64
                 type: string
+              backupEncryptionSecret:
+                description: |-
+                  BackupEncryptionSecret is the Secret name resolved from the volume and global configuration when this
+                  backup was requested. An empty value means the backup is not encrypted. It is immutable, and it holds
+                  a Secret name only, never key material.
+                type: string
               backupMode:
                 description: |-
                   The backup mode of this backup.
@@ -752,6 +758,11 @@ spec:
             properties:
               backupCreatedAt:
                 description: The snapshot backup upload finished time.
+                type: string
+              backupEncryptionSecret:
+                description: |-
+                  BackupEncryptionSecret is the Secret name recorded in the backup's metadata in the backup target.
+                  It is populated during backup synchronization and is the authoritative value for restore.
                 type: string
               backupTargetName:
                 description: The backup target name.
@@ -1058,6 +1069,11 @@ spec:
                 type: string
               backingImageName:
                 description: The backing image name.
+                type: string
+              backupEncryptionSecret:
+                description: |-
+                  The Secret name recorded in volume.cfg for this backup chain.
+                  Empty means the chain is unencrypted.
                 type: string
               createdAt:
                 description: The backup volume creation time.
@@ -5742,6 +5758,12 @@ spec:
                 - none
                 - lz4
                 - gzip
+                type: string
+              backupEncryptionSecret:
+                description: |-
+                  BackupEncryptionSecret is the name of the Kubernetes Secret in the Longhorn namespace whose key is
+                  used to encrypt this volume's backup data. It overrides the global `backup-encryption-secret` setting.
+                  An empty value means the global setting applies.
                 type: string
               backupTargetName:
                 description: The backup target name that the volume will be backed

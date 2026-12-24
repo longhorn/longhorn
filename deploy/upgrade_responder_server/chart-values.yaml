@@ -93,12 +93,19 @@ configMap:
           "name": "v1.11.3",
           "releaseDate": "2026-07-01T00:00:00Z",
           "tags": [
-            "stable",
+            "stable"
           ]
         },
         {
-          "name": "v1.12.1",
-          "releaseDate": "2026-08-14T00:00:00Z",
+          "name": "v1.12.2",
+          "releaseDate": "2026-11-09T00:00:00Z",
+          "tags": [
+            "stable"
+          ]
+        },
+        {
+          "name": "v1.13.1",
+          "releaseDate": "2026-12-15T00:00:00Z",
           "tags": [
             "stable",
             "latest"

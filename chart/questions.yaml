@@ -319,6 +319,12 @@ questions:
         group: Longhorn Default Settings
         type: boolean
         default: 'false'
+      - variable: defaultSettings.backupEncryptionSecret
+        label: Backup Encryption Secret
+        description: Name of the Kubernetes Secret holding the key used to encrypt backup data. Losing the key makes its backups unrestorable.
+        group: Longhorn Default Settings
+        type: string
+        default: ""
       - variable: defaultSettings.defaultDataPath
         label: Default Data Path
         description: >-
