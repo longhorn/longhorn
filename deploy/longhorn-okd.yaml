@@ -207,7 +207,6 @@ metadata:
     app.kubernetes.io/name: longhorn
     app.kubernetes.io/instance: longhorn
     app.kubernetes.io/version: v1.12.0-dev
-
 ---
 # Source: longhorn/templates/serviceaccount.yaml
 apiVersion: v1
@@ -221,7 +220,6 @@ metadata:
     app.kubernetes.io/version: v1.12.0-dev
   annotations:
     serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"longhorn-ui"}}'
-
 ---
 # Source: longhorn/templates/serviceaccount.yaml
 apiVersion: v1
@@ -233,7 +231,6 @@ metadata:
     app.kubernetes.io/name: longhorn
     app.kubernetes.io/instance: longhorn
     app.kubernetes.io/version: v1.12.0-dev
-
 ---
 # Source: longhorn/templates/serviceaccount.yaml
 apiVersion: v1
@@ -245,7 +242,6 @@ metadata:
     app.kubernetes.io/name: longhorn
     app.kubernetes.io/instance: longhorn
     app.kubernetes.io/version: v1.12.0-dev
-
 ---
 # Source: longhorn/templates/serviceaccount.yaml
 # Used by the longhorn-hook-executor Deployment.
@@ -461,7 +457,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -603,7 +598,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -819,7 +813,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -991,7 +984,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -1081,9 +1073,6 @@ spec:
                   backup was requested. An empty value means the backup is not encrypted. It is immutable, and it holds
                   a Secret name only, never key material.
                 type: string
-                x-kubernetes-validations:
-                - message: BackupEncryptionSecret is immutable
-                  rule: self == oldSelf
               backupMode:
                 description: |-
                   The backup mode of this backup.
@@ -1106,9 +1095,6 @@ spec:
                 nullable: true
                 type: string
             type: object
-            x-kubernetes-validations:
-            - message: BackupEncryptionSecret is immutable
-              rule: has(self.backupEncryptionSecret) == has(oldSelf.backupEncryptionSecret)
           status:
             description: BackupStatus defines the observed state of the Longhorn backup
             properties:
@@ -1199,7 +1185,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -1341,7 +1326,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -1501,7 +1485,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -1752,7 +1735,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -1905,7 +1887,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -2302,7 +2283,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -2877,7 +2857,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -3011,7 +2990,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -3199,7 +3177,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -3505,7 +3482,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -3630,7 +3606,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -3841,7 +3816,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -4079,7 +4053,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -4160,7 +4133,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -4432,7 +4404,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -4593,7 +4564,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -4689,7 +4659,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5203,7 +5172,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5344,7 +5312,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5480,7 +5447,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5622,7 +5588,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5736,7 +5701,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -5885,7 +5849,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -6125,7 +6088,6 @@ spec:
     served: true
     storage: true
     subresources: {}
-
 ---
 # Source: longhorn/templates/crds.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -6904,7 +6866,6 @@ rules:
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["clusterrolebindings", "clusterroles"]
   verbs: ["*"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 # A namespace admin binds this role to let the hook executor exec there.
@@ -6931,7 +6892,6 @@ rules:
 - apiGroups: ["longhorn.io"]
   resources: ["volumehookpolicies"]
   verbs: ["get"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 # Kubernetes adds these rules to the built-in admin and edit ClusterRoles,
@@ -6952,7 +6912,6 @@ rules:
 - apiGroups: ["longhorn.io"]
   resources: ["volumehookpolicies"]
   verbs: ["*"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -6968,7 +6927,6 @@ rules:
 - apiGroups: ["longhorn.io"]
   resources: ["volumehookpolicies"]
   verbs: ["get", "list", "watch"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -6984,7 +6942,6 @@ rules:
   resources: ["securitycontextconstraints"]
   resourceNames: ["anyuid", "privileged"]
   verbs: ["use"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 # Permissions for the CSI attacher, provisioner, resizer, and snapshotter.
@@ -7042,7 +6999,6 @@ rules:
 - apiGroups: ["groupsnapshot.storage.k8s.io"]
   resources: ["volumegroupsnapshotcontents/status"]
   verbs: ["update", "patch"]
-
 ---
 # Source: longhorn/templates/clusterrole.yaml
 # Static Secret access for the CSI attacher, provisioner, resizer, and snapshotter.
@@ -7077,7 +7033,6 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-service-account
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7096,7 +7051,6 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-support-bundle
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7124,7 +7078,6 @@ subjects:
 - kind: ServiceAccount
   name: default  # supportbundle-agent-support-bundle uses default sa
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7143,7 +7096,6 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-csi-service-account
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7199,7 +7151,6 @@ rules:
 - apiGroups: ["discovery.k8s.io"]
   resources: ["endpointslices"]
   verbs: ["*"]
-
 ---
 # Source: longhorn/templates/role.yaml
 # Namespace-scoped permissions for CSI sidecar leader election and
@@ -7235,7 +7186,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["get"]
-
 ---
 # Source: longhorn/templates/role.yaml
 # Lets the hook executor track SnapshotGroups and report hook progress in
@@ -7281,7 +7231,6 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-service-account
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7297,7 +7246,6 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-csi-service-account
   namespace: longhorn-system
-
 ---
 # Source: longhorn/templates/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7356,7 +7304,6 @@ spec:
     targetPort: 8443
   selector:
     app: longhorn-ui
-
 ---
 # Source: longhorn/templates/deployment-ui.yaml
 kind: Service
@@ -7399,7 +7346,6 @@ spec:
   - name: admission-webhook
     port: 9502
     targetPort: admission-wh
-
 ---
 # Source: longhorn/templates/services.yaml
 apiVersion: v1
@@ -7420,7 +7366,6 @@ spec:
   - name: recovery-backend
     port: 9503
     targetPort: recov-backend
-
 ---
 # Source: longhorn/templates/services.yaml
 # Exposes the hook executor metrics endpoint.
@@ -7570,7 +7515,6 @@ spec:
   updateStrategy:
     rollingUpdate:
       maxUnavailable: 100%
-
 ---
 # Source: longhorn/templates/deployment-driver.yaml
 apiVersion: apps/v1
@@ -7885,7 +7829,6 @@ spec:
       - emptyDir: {}
         name: var-run
       priorityClassName: "longhorn-critical"
-
 ---
 # Source: longhorn/templates/validate-psp-install.yaml
 #
