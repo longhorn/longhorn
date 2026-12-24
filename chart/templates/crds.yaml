@@ -731,9 +731,6 @@ spec:
                   backup was requested. An empty value means the backup is not encrypted. It is immutable, and it holds
                   a Secret name only, never key material.
                 type: string
-                x-kubernetes-validations:
-                - message: BackupEncryptionSecret is immutable
-                  rule: self == oldSelf
               backupMode:
                 description: |-
                   The backup mode of this backup.
@@ -756,9 +753,6 @@ spec:
                 nullable: true
                 type: string
             type: object
-            x-kubernetes-validations:
-            - message: BackupEncryptionSecret is immutable
-              rule: has(self.backupEncryptionSecret) == has(oldSelf.backupEncryptionSecret)
           status:
             description: BackupStatus defines the observed state of the Longhorn backup
             properties:
