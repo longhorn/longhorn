@@ -318,6 +318,7 @@ The following settings apply to the longhorn-hook-executor Deployment, which run
 | httproute.enabled | bool | `false` | Setting that allows Longhorn to generate HTTPRoute records for the Longhorn UI service using Gateway API. |
 | httproute.filters | list | `[]` | List of allowed HTTPRouteFilter rules. |
 | httproute.hostnames | list | `[]` | List of hostnames for the HTTPRoute. Multiple hostnames are supported. |
+| httproute.labels | object | `{}` | Additional labels for the HTTPRoute. The chart's default labels take precedence. |
 | httproute.parentRefs | list | `[]` | Gateway references for HTTPRoute. Specify which Gateway(s) should handle this route. |
 | httproute.path | string | `"/"` | Default path for HTTPRoute. You can access the Longhorn UI by following the full path. |
 | httproute.pathType | string | `"PathPrefix"` | Path match type for HTTPRoute. (Options: "Exact", "PathPrefix") |
