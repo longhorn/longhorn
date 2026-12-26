@@ -215,6 +215,7 @@ Longhorn consists of user-deployed components (for example, Longhorn Manager, Lo
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| longhornManager.apiAuthMode | string | `"disabled"` | How the Longhorn REST API treats the Kubernetes bearer token of its callers. (Options: "disabled", "audit", "enforced") "disabled" serves every request without a check. "audit" checks every request and logs the verdict, but blocks nothing. "enforced" rejects callers that present no valid token or lack the Kubernetes RBAC permission the endpoint requires. In "audit" and "enforced" mode the Longhorn UI ServiceAccount is bound to the "longhorn-edit" ClusterRole for the whole cluster, which is equivalent to cluster administration and includes reading every Secret. The Longhorn UI has no per-user identity: everyone who can reach the UI acts with these permissions, so restrict who can reach it. |
 | longhornManager.distro | string | `"longhorn"` | Optional distro identifier used for upgrade responder reporting. |
 | longhornManager.log.format | string | `"plain"` | Format of Longhorn Manager logs. (Options: "plain", "json") |
 | longhornManager.nodeSelector | object | `{}` | Node selector for Longhorn Manager. Specify the nodes allowed to run Longhorn Manager. |
