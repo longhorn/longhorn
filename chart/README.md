@@ -240,9 +240,19 @@ Longhorn consists of user-deployed components (for example, Longhorn Manager, Lo
 
 Longhorn consists of user-deployed components (for example, Longhorn Manager, Longhorn Driver, and Longhorn UI) and system-managed components (for example, Instance Manager, Backing Image Manager, Share Manager, CSI Driver, and Engine Image). The following settings only apply to Longhorn UI.
 
+To run Longhorn without the web UI, add this to your Helm values and use it on install or upgrade:
+
+```yaml
+longhornUI:
+  enabled: false
+```
+
+This removes the UI Deployment, the `longhorn-frontend` Service, and UI access resources managed by the chart, including Ingress, HTTPRoute, and the OpenShift Route. The Longhorn Manager API still uses the `longhorn-backend` Service. If your API clients use a URL routed through the UI, update them before disabling it. Set `longhornUI.enabled: true` and upgrade to deploy the UI again.
+
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | longhornUI.affinity | object | `{"podAntiAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"podAffinityTerm":{"labelSelector":{"matchExpressions":[{"key":"app","operator":"In","values":["longhorn-ui"]}]},"topologyKey":"kubernetes.io/hostname"},"weight":1}]}}` | Affinity for Longhorn UI pods. Specify the affinity you want to use for Longhorn UI. |
+| longhornUI.enabled | bool | `true` | Deploy the Longhorn web UI and its access resources. |
 | longhornUI.nodeSelector | object | `{}` | Node selector for Longhorn UI. Specify the nodes allowed to run Longhorn UI. |
 | longhornUI.podDisruptionBudget | object | `{"enabled":false,"maxUnavailable":"","minAvailable":1}` | Pod Disruption Budget for Longhorn UI. Keeps a minimum number of UI pods available during voluntary disruptions such as node drains. Effective only when `longhornUI.replicas` is greater than 1. |
 | longhornUI.podDisruptionBudget.enabled | bool | `false` | Setting that allows you to enable the Pod Disruption Budget for Longhorn UI. |

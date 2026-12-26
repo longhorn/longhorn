@@ -43,9 +43,11 @@ subjects:
 - kind: ServiceAccount
   name: longhorn-csi-service-account
   namespace: {{ include "release_namespace" . }}
+{{- if ne .Values.longhornUI.enabled false }}
 - kind: ServiceAccount
   name: longhorn-ui-service-account
   namespace: {{ include "release_namespace" . }}
+{{- end }}
 - kind: ServiceAccount
   name: default  # supportbundle-agent-support-bundle uses default sa
   namespace: {{ include "release_namespace" . }}
