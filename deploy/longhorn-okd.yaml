@@ -2859,6 +2859,8 @@ spec:
                 type: object
               ip:
                 type: string
+              ipFamily:
+                type: string
               ownerID:
                 type: string
               proxyApiMinVersion:
@@ -3129,6 +3131,12 @@ spec:
                     EngineRelocation records the relocation metadata of an engine during an
                     instance manager upgrade.
                   properties:
+                    originalEngineNodeID:
+                      description: |-
+                        OriginalEngineNodeID is the volume spec.engineNodeID before the
+                        relocation. It is restored after the upgrade. An empty value means the
+                        engine follows the volume spec.nodeID.
+                      type: string
                     originalNodeID:
                       description: OriginalNodeID is the node where the engine was
                         originally running.

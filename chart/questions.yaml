@@ -750,6 +750,17 @@ questions:
         group: Longhorn Default Settings
         type: string
         default: null
+      - variable: defaultSettings.dataPlaneIPFamily
+        label: Data Plane IP Family
+        description: >-
+          This setting selects the IP family used by Longhorn components for data engine and internal data transfer communications. Empty (default): Longhorn does not explicitly select an IP family, preserving the behavior of earlier releases. Each component uses its pod's primary IP, or its IP on the storage network if a storage network is configured. On a dual-stack cluster, the IP family depends on the primary IP selected for each pod based on the cluster and storage network configurations. "ipv4" or "ipv6": Longhorn uses only addresses of the specified family and does not fall back to the other family. Both the Pod network and the storage network, if configured, must support the selected family. **Caution**: Detach all volumes before changing this setting. Longhorn recreates the Instance Manager and Backing Image Manager pods to apply the change.
+        group: Longhorn Default Settings
+        type: enum
+        options:
+          - ''
+          - ipv4
+          - ipv6
+        default: ''
       - variable: defaultSettings.endpointNetworkForRWXVolume
         label: Endpoint Network For RWX Volume
         description: >-
