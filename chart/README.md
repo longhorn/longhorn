@@ -275,6 +275,14 @@ The following settings apply to the longhorn-global-manager Deployment, which ho
 | longhornGlobalManager.tolerations | list | `[]` | Node tolerations for global manager pods. |
 | longhornGlobalManager.topologySpreadConstraints | list | `[]` | Topology spread constraints for global manager pods. Unlike `longhornGlobalManager.affinity`, these can guarantee that replicas stay spread across a topology domain during a rolling update or a mass reschedule. |
 
+### Longhorn Support Bundle Settings
+
+The following settings control whether Longhorn creates the `longhorn-support-bundle` ServiceAccount and binds it to `cluster-admin`. That identity is required to generate support bundles from the Longhorn UI or API.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| longhornSupportBundle.enabled | bool | `true` | Whether to create the longhorn-support-bundle ServiceAccount and bind it to cluster-admin. Required to generate support bundles from the Longhorn UI or API.  |
+
 ### Longhorn Hook Executor Settings
 
 The following settings apply to the longhorn-hook-executor Deployment, which runs VolumeHookPolicy pre and post commands inside application pods before and after a SnapshotGroup takes its snapshots. It runs under its own ServiceAccount so the pod exec permission is not granted to the Longhorn Manager.

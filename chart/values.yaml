@@ -620,6 +620,9 @@ longhornGlobalManager:
     minAvailable: 1
     # -- Maximum number or percentage of global manager pods that can be unavailable during a disruption. When set, it takes precedence over `longhornGlobalManager.podDisruptionBudget.minAvailable`.
     maxUnavailable: ""
+longhornSupportBundle:
+  # -- Whether to create the longhorn-support-bundle ServiceAccount and bind it to cluster-admin. Required to generate support bundles from the Longhorn UI or API. 
+  enabled: true
 longhornHookExecutor:
   # -- Whether to install the hook executor and its supporting resources.
   enabled: true
