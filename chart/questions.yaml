@@ -1132,6 +1132,14 @@ questions:
         min: 5
         max: 600
         default: 60
+  - variable: longhornSupportBundle.enabled
+    description: >-
+      Whether to create the longhorn-support-bundle ServiceAccount and bind it to cluster-admin. Required to generate support bundles from the Longhorn UI or API.
+    label: Enable Support Bundle
+    group: Longhorn Support Bundle Settings
+    type: boolean
+    default: true
+    subquestions: []
   - variable: longhornHookExecutor.enabled
     description: >-
       Whether to install the hook executor and its supporting resources. Disable this only when application-consistent snapshot hooks are not used.
