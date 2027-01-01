@@ -12,6 +12,43 @@ subjects:
   name: longhorn-service-account
   namespace: {{ include "release_namespace" . }}
 ---
+# Lets longhorn-manager ask the Kubernetes API server who a REST API caller is
+# (TokenReview) and what the caller may do (SubjectAccessReview).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: longhorn-auth-delegator
+  labels: {{- include "longhorn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+- kind: ServiceAccount
+  name: longhorn-service-account
+  namespace: {{ include "release_namespace" . }}
+{{- if include "longhorn.apiAuthEnabled" . }}
+---
+# Lets the Longhorn UI call every endpoint of the Longhorn REST API. The UI
+# has no per-user identity: everyone who can reach it acts with this binding.
+# A ClusterRoleBinding, because creating a PV or a PVC for a volume and using
+# a Secret of another namespace are checked outside the Longhorn namespace. It
+# also lets the UI ServiceAccount read every Secret of the cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: longhorn-ui-edit
+  labels: {{- include "longhorn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: longhorn-edit
+subjects:
+- kind: ServiceAccount
+  name: longhorn-ui-service-account
+  namespace: {{ include "release_namespace" . }}
+{{- end }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

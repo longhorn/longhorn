@@ -48,6 +48,10 @@ spec:
         {{- if .Values.preUpgradeChecker.upgradeVersionCheck}}
         - --upgrade-version-check
         {{- end }}
+        {{- if include "longhorn.apiAuthEnabled" . }}
+        - --api-auth-mode
+        - {{ .Values.longhornManager.apiAuthMode | quote }}
+        {{- end }}
         ports:
         - containerPort: 9500
           name: manager
@@ -77,6 +81,11 @@ spec:
           mountPropagation: Bidirectional
         - name: longhorn-grpc-tls
           mountPath: /tls-files/
+        # The token that longhorn-manager presents to the REST API of the
+        # longhorn-manager of another node when it forwards a request.
+        - name: longhorn-api-token
+          mountPath: /var/run/secrets/longhorn.io/api
+          readOnly: true
         {{- if .Values.enableGoCoverDir }}
         - name: go-cover-dir
           mountPath: /go-cover-dir/
@@ -141,6 +150,7 @@ spec:
         secret:
           secretName: longhorn-grpc-tls
           optional: true
+      {{- include "longhorn.apiTokenVolume" . | nindent 6 }}
       {{- with (coalesce .Values.global.imagePullSecrets .Values.privateRegistry.registrySecret) }}
       imagePullSecrets:
         {{- $imagePullSecrets := list }}
