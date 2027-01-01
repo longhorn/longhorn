@@ -1,4 +1,4 @@
-{{- if and .Values.longhornUI.podDisruptionBudget.enabled (gt (int .Values.longhornUI.replicas) 1) }}
+{{- if and (ne .Values.longhornUI.enabled false) .Values.longhornUI.podDisruptionBudget.enabled (gt (int .Values.longhornUI.replicas) 1) }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

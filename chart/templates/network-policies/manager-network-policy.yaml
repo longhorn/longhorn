@@ -15,9 +15,11 @@ spec:
     - podSelector:
         matchLabels:
           app: longhorn-manager
+    {{- if ne .Values.longhornUI.enabled false }}
     - podSelector:
         matchLabels:
           app: longhorn-ui
+    {{- end }}
     - podSelector:
         matchLabels:
           app: longhorn-csi-plugin
